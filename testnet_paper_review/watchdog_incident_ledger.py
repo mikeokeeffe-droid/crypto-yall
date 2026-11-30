@@ -3,7 +3,8 @@
 No network, secrets, notification transport or order authority. The caller
 must provide an existing private state directory on the dedicated host.
 A crash after begin() and before finish() remains an unresolved incident
-at the next invocation. No reset or automatic incident clearance exists.
+at the next invocation. No automatic incident clearance exists. New ledgers record each fault in the
+same transaction as the latch. Legacy ledgers are never silently migrated.
 """
 import os
 from pathlib import Path
@@ -50,6 +51,9 @@ class WatchdogLedger:
                                 "pending INTEGER NOT NULL CHECK(pending IN (0,1)), "
                                 "incident TEXT)")
                 self.db.execute("INSERT INTO watchdog VALUES(1,0,NULL)")
+                self.db.execute("CREATE TABLE watchdog_events ("
+                                "revision INTEGER PRIMARY KEY, event TEXT NOT NULL)")
+                self.db.execute("INSERT INTO watchdog_events VALUES(1,\'INITIALIZED\')")
                 self.db.execute("COMMIT")
             if self.db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise WatchdogStateHold("HOLD: corrupt watchdog ledger")
@@ -72,11 +76,19 @@ class WatchdogLedger:
             raise WatchdogStateHold("HOLD: invalid watchdog state")
         return rows[0][1:]
 
+    def _record_fault(self, event):
+        # Legacy ledgers keep their existing latch behavior and are ineligible
+        # for the recovery transaction: missing history cannot be reconstructed.
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                           "AND name='watchdog_events'").fetchone():
+            self.db.execute("INSERT INTO watchdog_events(event) VALUES(?)",(event,))
+
     def begin(self):
         self.db.execute("BEGIN IMMEDIATE")
         try:
             pending, incident = self.view()
             if pending:
+                self._record_fault("INTERRUPTED_OR_COMPETING_WATCH")
                 incident = incident or "INTERRUPTED_OR_COMPETING_WATCH"
             self.db.execute("UPDATE watchdog SET pending=1, incident=? WHERE id=1",(incident,))
             self.db.execute("COMMIT")
@@ -94,7 +106,10 @@ class WatchdogLedger:
         try:
             pending, incident = self.view()
             if not pending:
+                self._record_fault("UNEXPECTED_COMPLETION")
                 incident = incident or "UNEXPECTED_COMPLETION"
+            if outcome != "FLAT":
+                self._record_fault(outcome)
             if outcome not in ("FLAT","BRACKET_OBSERVED"):
                 incident = incident or outcome
             self.db.execute("UPDATE watchdog SET pending=0, incident=? WHERE id=1",(incident,))
