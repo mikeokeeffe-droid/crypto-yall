@@ -41,8 +41,12 @@ class OperatorRecoveryTests(unittest.TestCase):
                 adapter._approval(raw)
 
     def test_valid_approval_shape(self):
-        doc=dict(approval_id="a"*32,backup_sha256="b"*64,approved_at_s=100,action=ACTION)
+        doc=dict(approval_id="a"*32,backup_sha256="b"*64,approved_at_s=100,action=ACTION,incident_revision=2)
         self.assertEqual(adapter._approval(json.dumps(doc).encode()).action,ACTION)
+        self.assertEqual(adapter._approval(json.dumps(doc).encode()).incident_revision,2)
+        del doc["incident_revision"]
+        with self.assertRaises(ValueError):
+            adapter._approval(json.dumps(doc).encode())
 
     def test_bounded_credentials_and_symlink(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(adapter,"CREDENTIALS",Path(tmp)):
