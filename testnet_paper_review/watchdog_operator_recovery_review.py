@@ -48,7 +48,7 @@ def _approval(raw):
         return result
     doc = json.loads(raw,object_pairs_hook=no_duplicates)
     if type(doc) is not dict or set(doc) != {
-            "approval_id","backup_sha256","approved_at_s","action"}:
+            "approval_id","backup_sha256","approved_at_s","action","incident_revision"}:
         raise ValueError("invalid approval fields")
     return OperatorApproval(**doc)
 
