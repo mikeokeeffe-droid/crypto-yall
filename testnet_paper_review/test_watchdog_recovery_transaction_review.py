@@ -25,7 +25,7 @@ class RecoveryTransactionTests(unittest.TestCase):
             ledger.finish("READ_FAILED")
         self.backup = self.path.read_bytes()
         self.approval = OperatorApproval("a"*32,
-            hashlib.sha256(self.backup).hexdigest(), 99, ACTION)
+            hashlib.sha256(self.backup).hexdigest(), 99, ACTION, 2)
 
     def recover(self, **changes):
         args = dict(approval=self.approval, backup_bytes=self.backup,
@@ -54,7 +54,7 @@ class RecoveryTransactionTests(unittest.TestCase):
                          "WATCHDOG_INCIDENT_ARCHIVED_NO_TRADING_AUTHORITY")
         self.assertEqual(self.state(), (0,None))
         self.assertEqual(self.history(), [("a"*32,"READ_FAILED",
-            self.approval.backup_sha256,99,102,104,105)])
+            self.approval.backup_sha256,99,102,104,105,2)])
         with sqlite3.connect(":memory:") as db:
             db.deserialize(self.backup)
             self.assertEqual(db.execute("SELECT pending,incident FROM watchdog").fetchall(),
@@ -118,11 +118,60 @@ class RecoveryTransactionTests(unittest.TestCase):
         self.assertEqual(self.history(),archived)
         new_backup = self.path.read_bytes()
         new_approval = replace(self.approval,
-            backup_sha256=hashlib.sha256(new_backup).hexdigest())
+            backup_sha256=hashlib.sha256(new_backup).hexdigest(),incident_revision=4)
         with self.assertRaises(sqlite3.IntegrityError):
             self.recover(approval=new_approval,backup_bytes=new_backup)
         self.assertEqual(self.state(), (0,"READ_FAILED"))
         self.assertEqual(self.history(),archived)
+
+    def test_revision_mismatch_blocks_before_read(self):
+        for revision in (1,3,True):
+            observe = Mock()
+            with self.subTest(revision=revision),self.assertRaises(RecoveryHold):
+                self.recover(approval=replace(self.approval,incident_revision=revision),
+                             observe=observe)
+            observe.assert_not_called()
+            self.assert_latched()
+
+    def test_intervening_read_failure_invalidates_old_backup(self):
+        with WatchdogLedger(self.root) as ledger:
+            ledger.begin()
+            ledger.finish("READ_FAILED")
+        observe = Mock()
+        with self.assertRaises(RecoveryHold):
+            self.recover(observe=observe)
+        observe.assert_not_called()
+        self.assert_latched()
+
+    def test_other_fault_preserved_and_blocks_even_with_current_backup(self):
+        for fault in ("UNKNOWN_ACK","MISSING_STOP","BRACKET_OBSERVED"):
+            with self.subTest(fault=fault):
+                with WatchdogLedger(self.root) as ledger:
+                    ledger.begin()
+                    ledger.finish(fault)
+                    self.assertEqual(ledger.view(),(0,"READ_FAILED"))
+                with sqlite3.connect(self.path) as db:
+                    events=db.execute("SELECT revision,event FROM watchdog_events ORDER BY revision").fetchall()
+                self.assertEqual(events[-1][1],fault)
+                backup=self.path.read_bytes()
+                approval=replace(self.approval,incident_revision=events[-1][0],
+                                 backup_sha256=hashlib.sha256(backup).hexdigest())
+                observe=Mock()
+                with self.assertRaises(RecoveryHold):
+                    self.recover(approval=approval,backup_bytes=backup,observe=observe)
+                observe.assert_not_called()
+                self.assert_latched()
+
+    def test_legacy_history_cannot_be_recovered(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TABLE watchdog_events")
+        backup=self.path.read_bytes()
+        approval=replace(self.approval,backup_sha256=hashlib.sha256(backup).hexdigest())
+        observe=Mock()
+        with self.assertRaises(RecoveryHold):
+            self.recover(approval=approval,backup_bytes=backup,observe=observe)
+        observe.assert_not_called()
+        self.assert_latched()
 
 if __name__ == "__main__":
     unittest.main()
