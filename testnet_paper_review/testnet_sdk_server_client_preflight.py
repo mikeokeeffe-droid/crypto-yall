@@ -48,7 +48,10 @@ def load_local_agent(*, key_path=KEY_PATH):
     """Read only an owned, private regular file; never use symlinks."""
     if key_path != KEY_PATH:
         raise SignerSDKHold("HOLD: unexpected signer path")
-    parent=os.lstat(KEY_DIR)
+    try:
+        parent=os.lstat(KEY_DIR)
+    except OSError as exc:
+        raise SignerSDKHold("HOLD: signer directory unavailable") from exc
     if (not stat.S_ISDIR(parent.st_mode)
             or parent.st_uid != os.getuid()
             or stat.S_IMODE(parent.st_mode) != 0o700):
