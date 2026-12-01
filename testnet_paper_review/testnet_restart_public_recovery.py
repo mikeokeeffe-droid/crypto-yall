@@ -66,7 +66,7 @@ def check_restart_recovery(*, journal_factory=SingleHostOneShotJournal,
             raise RecoveryHold("HOLD: order sender no longer disabled")
         # No files or API calls in the no-attempt case; a stale witness when
         # the journal is empty is an inconsistent state requiring intervention.
-        with journal_factory(JOURNAL_PATH) as journal:
+        with journal_factory(JOURNAL_PATH,read_only=True) as journal:
             state=journal.view()
         if type(state) is not dict or set(state)!={"frozen","claim"}:
             raise RecoveryHold("HOLD: unknown entry journal state")
