@@ -160,7 +160,8 @@ class TestnetReadOnlyPreflightTests(unittest.TestCase):
                 with self.assertRaises(reader.PublicTransportFailure):
                     reader.fetch_public_info("clearinghouseState",connection_factory=lambda:connection)
                 self.assertTrue(connection.closed)
-        for error in (ssl.SSLCertVerificationError,http.client.BadStatusLine,OSError):
+        for error in (ssl.SSLCertVerificationError("synthetic certificate failure"),
+                      http.client.BadStatusLine("synthetic malformed status"),OSError("synthetic IO failure")):
             with self.subTest(error=error):
                 connection=Conn(Response(state()))
                 connection.getresponse=Mock(side_effect=error)
