@@ -92,21 +92,38 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
         if (type(begin) is not int or type(end) is not int
                 or not 0 <= end - begin <= MAX_READ_SPAN_S):
             raise PostAckPublicHold("HOLD: stale or invalid observation clock")
-        if first != second:
-            raise PostAckPublicHold(
-                "HOLD: positions or protective orders changed during public observation"
+        # Ignore only explicitly identified mark-dependent fields. Everything
+        # else (including margin settings, entry price and all order fields)
+        # must remain unchanged. Validate BOTH full snapshots independently.
+        def stable(snapshot):
+            positions = []
+            for row in snapshot["positions"]:
+                position = row["position"]
+                positions.append({**row, "position": {
+                    k:v for k,v in position.items()
+                    if k not in ("unrealizedPnl","positionValue","returnOnEquity")
+                }})
+            return {**snapshot,"positions":positions}
+
+        reviews = []
+        for snapshot in (first, second):
+            reviewed = assess_observed_bracket(
+                plan=plan, account=account, network=network, response=response,
+                positions=snapshot["positions"],
+                open_orders=snapshot["basic_orders"],
+                frontend_open_orders=snapshot["detailed_orders"],
+                observation_started_s=begin,
+                observation_finished_s=end,
+                now_s=end,
             )
-        reviewed = assess_observed_bracket(
-            plan=plan, account=account, network=network, response=response,
-            positions=second["positions"],
-            open_orders=second["basic_orders"],
-            frontend_open_orders=second["detailed_orders"],
-            observation_started_s=begin,
-            observation_finished_s=end,
-            now_s=end,
-        )
-        if type(reviewed) is not ProtectionObservation or reviewed.allows_trading:
-            raise PostAckPublicHold("HOLD: unsupported protection review result")
+            if type(reviewed) is not ProtectionObservation or reviewed.allows_trading:
+                raise PostAckPublicHold("HOLD: unsupported protection review result")
+            reviews.append(reviewed)
+        if stable(first) != stable(second) or reviews[0] != reviews[1]:
+            raise PostAckPublicHold(
+                "HOLD: exposure or protective orders changed during public observation"
+            )
+        reviewed = reviews[1]
         return PostAckPublicReceipt(
             account=EXPECTED_ACCOUNT, network=EXPECTED_NETWORK,
             position_count=len(second["positions"]),
