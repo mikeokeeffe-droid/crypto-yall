@@ -1,5 +1,6 @@
 """Offline crash/restart/duplicate protected-bracket lifecycle rehearsal."""
 from dataclasses import replace
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from testnet_paper_review.offline_order_guard import (
     SyntheticIntent, TESTNET_ACCOUNT, TESTNET_ENDPOINT, HoldError
 )
 from testnet_paper_review.offline_durable_restart_journal import (
-    DisposableReviewJournal, FILENAME, TMP_PREFIX
+    DisposableReviewJournal, FILENAME, TMP_PREFIX, canonical_fingerprint
 )
 from testnet_paper_review.test_offline_order_guard import (
     good_snapshot, NOW
@@ -19,6 +20,7 @@ from testnet_paper_review.test_offline_order_guard import (
 from testnet_paper_review.test_testnet_daily_admission_gate import fixture
 from testnet_paper_review.test_offline_bracket_reconciliation import proof
 from testnet_paper_review.offline_daily_bracket_plan import compose_mock_bracket
+from testnet_paper_review.offline_bracket_reconciliation import assess_observed_bracket
 
 
 class OfflineProtectedLifecycleTests(unittest.TestCase):
@@ -132,6 +134,54 @@ class OfflineProtectedLifecycleTests(unittest.TestCase):
                 self.stage(candidate)
         with DisposableReviewJournal(self.path) as j:
             self.assertIsNone(j.view())
+
+    def test_restart_rejects_different_valid_bracket_same_request(self):
+        inputs = fixture()
+        inputs.update({"mid_price":"66.40","notional_usdc":"16"})
+        smaller = compose_mock_bracket(**inputs)
+        self.assertNotEqual(smaller.orders[0]["sz"],self.plan.orders[0]["sz"])
+        orders = deepcopy(self.plan.orders)
+        orders[2]["limit_px"] = "65.00"
+        orders[2]["order_type"]["trigger"]["triggerPx"] = "65.00"
+        other_stop = replace(self.plan,orders=orders)
+        for alternative in (smaller,other_stop):
+            with self.subTest(plan=alternative), tempfile.TemporaryDirectory(prefix=TMP_PREFIX) as folder:
+                path=Path(folder)/FILENAME
+                with DisposableReviewJournal(path,initialize=True):
+                    pass
+                stage_synthetic_bracket(path,intent=self.intent,snapshot=self.snapshot,
+                                        plan=self.plan,now_s=NOW)
+                o=proof()
+                o.pop("plan")
+                size=alternative.orders[0]["sz"]
+                o["positions"][0]["position"]["szi"]=size
+                o["response"]["response"]["data"]["statuses"][0]["filled"]["totalSz"]=size
+                for basic,rich,child in zip(o["open_orders"],o["frontend_open_orders"],alternative.orders[1:]):
+                    basic["sz"]=size
+                    rich["sz"]=size
+                    rich["origSz"]=size
+                    rich["triggerPx"]=child["order_type"]["trigger"]["triggerPx"]
+                # The substituted evidence really does match its own plan.
+                self.assertFalse(assess_observed_bracket(plan=alternative,**o).allows_trading)
+                with self.assertRaises(HoldError):
+                    reconcile_synthetic_bracket(path,request_id=self.intent.request_id,
+                                                plan=alternative,observation=o)
+                with DisposableReviewJournal(path) as j:
+                    self.assertEqual(j.view()[3],"UNRESOLVED_HOLD")
+                    self.assertTrue(j.is_frozen())
+                    self.assertTrue(j.matches_bracket(self.intent.request_id,canonical_fingerprint(self.plan)))
+                    self.assertFalse(j.matches_bracket(self.intent.request_id,canonical_fingerprint(alternative)))
+
+    def test_bound_claim_cannot_reconcile_without_matching_fingerprint(self):
+        self.stage()
+        with DisposableReviewJournal(self.path) as j:
+            j.simulated_ack(self.intent.request_id,"unknown")
+        with DisposableReviewJournal(self.path) as j:
+            for digest in (None,"0"*64):
+                with self.subTest(digest=digest),self.assertRaises(HoldError):
+                    j.reconcile_fixture(self.intent.request_id,evidence_fresh=True,
+                                        exact_match=True,plan_fingerprint=digest)
+                self.assertEqual(j.view()[3],"UNKNOWN_ACK_HOLD")
 
     def test_missing_persistent_file_fails_closed(self):
         self.path.unlink()
