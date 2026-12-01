@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from testnet_paper_review.offline_order_guard import (
     HoldError, SyntheticIntent, SyntheticSnapshot, REVIEW_WRITER
 )
-from testnet_paper_review.offline_durable_restart_journal import DisposableReviewJournal
+from testnet_paper_review.offline_durable_restart_journal import (
+    DisposableReviewJournal, canonical_fingerprint
+)
 from testnet_paper_review.offline_daily_bracket_plan import OfflineBracketPlan, BracketHold
 from testnet_paper_review.offline_bracket_reconciliation import assess_observed_bracket
 
@@ -56,10 +58,12 @@ def stage_synthetic_bracket(path, *, intent, snapshot, plan, now_s,
         raise HoldError("HOLD: rounded parent exceeds approved synthetic intent notional")
     with DisposableReviewJournal(path) as journal:
         msg = journal.stage(
-            intent, snapshot, now_s=now_s, writer_id=writer_id
+            intent, snapshot, now_s=now_s, writer_id=writer_id,
+            plan_fingerprint=canonical_fingerprint(plan)
         )
         if journal.view() != (
-                intent.request_id, intent.symbol, writer_id, "STAGED_HOLD"):
+                intent.request_id, intent.symbol, writer_id, "STAGED_HOLD") or not journal.matches_bracket(
+                    intent.request_id, canonical_fingerprint(plan)):
             raise HoldError("HOLD: persisted synthetic claim cannot be verified")
     return OfflineLifecycleResult("STAGED_HOLD", msg)
 
@@ -80,6 +84,9 @@ def reconcile_synthetic_bracket(path, *, request_id, plan, observation):
             raise HoldError("HOLD: no matching staged synthetic transaction")
         journal.simulated_ack(request_id, "unknown")
         try:
+            if type(plan) is not OfflineBracketPlan or not journal.matches_bracket(
+                    request_id, canonical_fingerprint(plan)):
+                raise HoldError("HOLD: persisted intent/bracket fingerprint mismatch")
             if type(observation) is not dict:
                 raise BracketHold("HOLD: missing independent observation")
             matched = assess_observed_bracket(plan=plan, **observation)
@@ -95,7 +102,8 @@ def reconcile_synthetic_bracket(path, *, request_id, plan, observation):
                 "TP/SL evidence; synthetic journal permanently frozen"
             ) from exc
         journal.reconcile_fixture(
-            request_id, evidence_fresh=True, exact_match=True
+            request_id, evidence_fresh=True, exact_match=True,
+            plan_fingerprint=canonical_fingerprint(plan)
         )
         if journal.view()[3] != "RECONCILED_HOLD":
             raise HoldError("HOLD: synthetic reconciliation was not persisted")
