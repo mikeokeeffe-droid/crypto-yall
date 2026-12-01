@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - 'testnet_paper_review/**'
+      - 'strategy.py'
+      - 'signal_utils.py'
+      - 'hyperliquid_executor.py'
+      - 'data_loader.py'
+      - 'indicators.py'
+      - 'hmm_engine.py'
+      - 'backtester.py'
       - '.github/workflows/testnet-paper-preflight-offline.yml'
       - '.github/workflows/hyperliquid-testnet-public-account-status.yml'
 
