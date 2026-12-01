@@ -68,6 +68,19 @@ def _read_public_snapshot(read):
     }
 
 
+def stable_exposure_snapshot(snapshot):
+    """Compare everything except three explicitly mark-dependent position fields."""
+    positions = []
+    for row in snapshot["positions"]:
+        if type(row) is not dict or type(row.get("position")) is not dict:
+            raise PostAckPublicHold("HOLD: malformed position observation")
+        positions.append({**row, "position": {
+            k:v for k,v in row["position"].items()
+            if k not in ("unrealizedPnl","positionValue","returnOnEquity")
+        }})
+    return {**snapshot,"positions":positions}
+
+
 def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
                                 network=EXPECTED_NETWORK,
                                 reader=fetch_public_info, clock=None):
@@ -92,19 +105,6 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
         if (type(begin) is not int or type(end) is not int
                 or not 0 <= end - begin <= MAX_READ_SPAN_S):
             raise PostAckPublicHold("HOLD: stale or invalid observation clock")
-        # Ignore only explicitly identified mark-dependent fields. Everything
-        # else (including margin settings, entry price and all order fields)
-        # must remain unchanged. Validate BOTH full snapshots independently.
-        def stable(snapshot):
-            positions = []
-            for row in snapshot["positions"]:
-                position = row["position"]
-                positions.append({**row, "position": {
-                    k:v for k,v in position.items()
-                    if k not in ("unrealizedPnl","positionValue","returnOnEquity")
-                }})
-            return {**snapshot,"positions":positions}
-
         reviews = []
         for snapshot in (first, second):
             reviewed = assess_observed_bracket(
@@ -119,7 +119,7 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
             if type(reviewed) is not ProtectionObservation or reviewed.allows_trading:
                 raise PostAckPublicHold("HOLD: unsupported protection review result")
             reviews.append(reviewed)
-        if stable(first) != stable(second) or reviews[0] != reviews[1]:
+        if stable_exposure_snapshot(first) != stable_exposure_snapshot(second) or reviews[0] != reviews[1]:
             raise PostAckPublicHold(
                 "HOLD: exposure or protective orders changed during public observation"
             )
