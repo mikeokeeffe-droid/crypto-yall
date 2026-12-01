@@ -137,7 +137,7 @@ def inspect_one_shot_preview(*, public_check=inspect_server_public_testnet,
                 or type(sdk.sol_asset_id) is not int
                 or sdk.may_send is not False):
             raise OneShotPreviewHold("HOLD: incorrect TESTNET SDK owner/client")
-        with journal_factory(JOURNAL_PATH) as j:
+        with journal_factory(JOURNAL_PATH,read_only=True) as j:
             state=j.view()
             if state != {"frozen":False,"claim":None}:
                 raise OneShotPreviewHold("HOLD: one-shot journal has already been used")
