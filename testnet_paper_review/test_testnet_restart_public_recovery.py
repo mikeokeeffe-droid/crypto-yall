@@ -27,7 +27,9 @@ def specimen():
 
 
 class EntryJournal:
-    def __init__(self,state):self.state=state
+    def __init__(self,state,*,read_only):
+        if read_only is not True:raise AssertionError("entry journal must be read-only")
+        self.state=state
     def __enter__(self):return self
     def __exit__(self,*_):pass
     def view(self):return self.state
@@ -63,7 +65,7 @@ class RecoveryTests(unittest.TestCase):
         if public is None:public=self.receipt
         with patch.object(recovery,"ROOT",str(self.root)):
             return recovery.check_restart_recovery(
-                journal_factory=lambda _:EntryJournal(state),
+                journal_factory=lambda _,*,read_only:EntryJournal(state,read_only=read_only),
                 evidence_factory=lambda:Evidence(stored),
                 public_review=lambda **kw: public,
                 entry_locked=entry_locked,rescue_locked=rescue_locked
@@ -130,7 +132,7 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(recovery,"ROOT",str(self.root)):
             with self.assertRaises(recovery.RecoveryHold):
                 recovery.check_restart_recovery(
-                    journal_factory=lambda _:EntryJournal({"frozen":True,"claim":self.claim}),
+                    journal_factory=lambda _,*,read_only:EntryJournal({"frozen":True,"claim":self.claim},read_only=read_only),
                     evidence_factory=lambda:Evidence(self.stored),
                     public_review=lambda **kw:(_ for _ in ()).throw(
                         recovery.PostAckPublicHold("missing stop")
