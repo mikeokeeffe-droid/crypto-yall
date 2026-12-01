@@ -9,6 +9,7 @@ import argparse
 import http.client
 import json
 import ssl
+import socket
 import sys
 import time
 
@@ -24,6 +25,10 @@ TIMEOUT_SECONDS = 8
 
 class ReadOnlyError(RuntimeError):
     pass
+
+
+class PublicTransportFailure(ReadOnlyError):
+    """Identified connection failure, not malformed or inconsistent evidence."""
 
 
 def query_body(kind):
@@ -42,8 +47,9 @@ def fetch_public_info(kind, *, connection_factory=None):
         connection_factory = lambda: http.client.HTTPSConnection(
             HOST, 443, context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS
         )
-    connection = connection_factory()
+    connection = None
     try:
+        connection = connection_factory()
         connection.request(
             "POST", PATH, body=payload,
             headers={
@@ -76,10 +82,13 @@ def fetch_public_info(kind, *, connection_factory=None):
             if type(value) is not list or len(value) > 5000:
                 raise ReadOnlyError("HOLD: malformed open-orders state")
         return value
+    except (TimeoutError, ConnectionError, socket.gaierror) as exc:
+        raise PublicTransportFailure("HOLD: Testnet public transport unavailable") from exc
     except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-        raise ReadOnlyError("HOLD: Testnet public /info network failure") from exc
+        raise ReadOnlyError("HOLD: Testnet public /info verification failure") from exc
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def _oid_index(rows, source):
