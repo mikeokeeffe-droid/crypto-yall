@@ -30,13 +30,19 @@ from testnet_paper_review.emergency_close_one_shot_journal import (
 from testnet_paper_review.testnet_post_ack_public_reconciliation import (
     _read_public_snapshot,stable_exposure_snapshot,PostAckPublicHold,MAX_READ_SPAN_S
 )
-from testnet_paper_review.testnet_daily_readonly_preflight import fetch_public_info,ReadOnlyError
+from testnet_paper_review.testnet_daily_readonly_preflight import (
+    fetch_public_info,ReadOnlyError,PublicTransportFailure
+)
 from testnet_paper_review.offline_bracket_reconciliation import (
     assess_observed_bracket,ProtectionObservation,BracketHold
 )
 
 class ExposureWatchHold(RuntimeError):
     pass
+
+
+class ExposureTransportHold(ExposureWatchHold):
+    """Identified public transport failure before any account evidence arrived."""
 
 
 @dataclass(frozen=True)
@@ -70,8 +76,20 @@ def inspect_one_shot_exposure(*,
         # The two complete account-wide reads must agree; the fixed Testnet
         # transport has a single HTTPS timeout and no retry/redirect.
         start=clock()
-        a=_read_public_snapshot(reader)
-        b=_read_public_snapshot(reader)
+        successful_reads=0
+        def observed_read(kind):
+            nonlocal successful_reads
+            try:
+                result=reader(kind)
+            except PublicTransportFailure as exc:
+                if successful_reads == 0:
+                    raise ExposureTransportHold("HOLD: initial public transport unavailable") from exc
+                # Partial evidence can hide foreign exposure or missing protection.
+                raise ExposureWatchHold("HOLD: incomplete public exposure evidence") from exc
+            successful_reads+=1
+            return result
+        a=_read_public_snapshot(observed_read)
+        b=_read_public_snapshot(observed_read)
         finish=clock()
         if (type(start) is not int or type(finish) is not int
                 or not 0<=finish-start<=MAX_READ_SPAN_S
@@ -177,6 +195,8 @@ def inspect_one_shot_exposure(*,
             observed_bracket=True,needs_operator=True,
             action="KEEP_WATCHING_NO_STOP_GUARANTEE_NO_NEW_ENTRY"
         )
+    except ExposureTransportHold:
+        raise
     except (ExposureWatchHold,PersistentHold,EmergencyJournalHold,EvidenceHold,PostAckPublicHold,
             ReadOnlyError,OSError,TimeoutError,AttributeError,KeyError,
             ValueError,TypeError) as exc:
