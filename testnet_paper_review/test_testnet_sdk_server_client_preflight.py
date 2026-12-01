@@ -71,6 +71,21 @@ class ClientPreflightTests(unittest.TestCase):
             inspect_sdk_client(wallet=SimpleNamespace(address=AGENT_ADDRESS),
                                exchange_factory=Bad)
 
+    def test_missing_or_inaccessible_signer_directory_fails_closed(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        target="testnet_paper_review.testnet_sdk_server_client_preflight"
+        for failure in (FileNotFoundError, PermissionError, OSError):
+            with self.subTest(failure=failure), patch(target+".os.lstat",side_effect=failure), \
+                    patch(target+".os.open") as open_key, patch(target+".inspect_sdk_client") as sdk:
+                with self.assertRaises(SignerSDKHold):
+                    load_local_agent()
+                with redirect_stderr(StringIO()) as error:
+                    self.assertEqual(main(["--read-only-check"]),2)
+                self.assertIn("HOLD: signer directory unavailable",error.getvalue())
+                open_key.assert_not_called()
+                sdk.assert_not_called()
+
     def test_no_key_or_transport_calls_in_ci(self):
         import testnet_paper_review.testnet_sdk_server_client_preflight as mod
         tree=ast.parse(Path(mod.__file__).read_text())
