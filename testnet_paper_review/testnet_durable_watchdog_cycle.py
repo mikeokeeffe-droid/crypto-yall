@@ -11,7 +11,9 @@ import sys
 import time
 from testnet_paper_review.watchdog_incident_ledger import WatchdogLedger
 from testnet_paper_review.offline_watchdog_receipt_bridge import classify
-from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
+from testnet_paper_review.testnet_readonly_emergency_watch import (
+    inspect_one_shot_exposure, ExposureTransportHold
+)
 
 STATE_DIRECTORY = "/home/testadmin/crypto-yall-watchdog-state"
 MAX_CYCLE_SECONDS = 10
@@ -36,9 +38,13 @@ def run_cycle(directory, *, inspect=inspect_one_shot_exposure, clock=time.monoto
             if not 0 <= ended - started <= MAX_CYCLE_SECONDS:
                 outcome = "STALE_OBSERVATION"
             else:
-                outcome = "READ_FAILED" if receipt is None else classify(receipt)
-        except Exception:
+                outcome = classify(receipt)
+        except ExposureTransportHold:
             outcome = "READ_FAILED"
+        except Exception:
+            # Verification, local state, and unexpected failures are never
+            # eligible for the limited transport-only recovery procedure.
+            outcome = "UNVERIFIED"
         incident = ledger.finish(outcome)
         return CycleReceipt(outcome, incident,
                             incident is not None or outcome != "FLAT")
