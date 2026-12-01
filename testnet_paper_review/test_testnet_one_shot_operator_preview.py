@@ -35,8 +35,9 @@ def sdk_receipt(**changes):
 
 
 class StubJournal:
-    def __init__(self,path,*,state=None):
+    def __init__(self,path,*,read_only,state=None):
         if path!=JOURNAL_PATH:raise AssertionError("incorrect journal")
+        if read_only is not True:raise AssertionError("journal must be read-only")
         self.state=state if state is not None else {"frozen":False,"claim":None}
     def __enter__(self):return self
     def __exit__(self,*args):pass
@@ -48,7 +49,7 @@ def inspect(*,pub=None,sdk=None,journal=None):
         public_check=lambda:pub or market_receipt(),
         wallet_loader=lambda:SimpleNamespace(address=AGENT_ADDRESS),
         sdk_check=lambda **kw:sdk or sdk_receipt(),
-        journal_factory=lambda path:StubJournal(path,state=journal)
+        journal_factory=lambda path,*,read_only:StubJournal(path,read_only=read_only,state=journal)
     )
 
 
@@ -75,6 +76,17 @@ class OperatorPreviewTests(unittest.TestCase):
         self.assertGreater(Decimal(x.short.indicative_stop_loss_trigger),
                            Decimal(x.current_testnet_mid))
         self.assertEqual(main([]),2)
+
+    def test_journal_factory_requires_read_only(self):
+        from unittest.mock import Mock
+        factory=Mock(side_effect=StubJournal)
+        result=inspect_one_shot_preview(
+            public_check=market_receipt,
+            wallet_loader=lambda:SimpleNamespace(address=AGENT_ADDRESS),
+            sdk_check=lambda **kw:sdk_receipt(),
+            journal_factory=factory)
+        factory.assert_called_once_with(JOURNAL_PATH,read_only=True)
+        self.assertFalse(result.may_send)
 
     def test_used_frozen_or_broken_journal_holds(self):
         for state in (
