@@ -148,6 +148,39 @@ class TestnetReadOnlyPreflightTests(unittest.TestCase):
                 reader.fetch_public_info(kind, connection_factory=lambda: c)
             self.assertTrue(c.closed)
 
+    def test_only_identified_transport_errors_have_recovery_type(self):
+        import socket
+        import ssl
+        import http.client
+        from unittest.mock import Mock
+        for error in (TimeoutError,ConnectionResetError,ConnectionRefusedError,socket.gaierror):
+            with self.subTest(error=error):
+                connection=Conn(Response(state()))
+                connection.request=Mock(side_effect=error)
+                with self.assertRaises(reader.PublicTransportFailure):
+                    reader.fetch_public_info("clearinghouseState",connection_factory=lambda:connection)
+                self.assertTrue(connection.closed)
+        for error in (ssl.SSLCertVerificationError,http.client.BadStatusLine,OSError):
+            with self.subTest(error=error):
+                connection=Conn(Response(state()))
+                connection.getresponse=Mock(side_effect=error)
+                with self.assertRaises(reader.ReadOnlyError) as caught:
+                    reader.fetch_public_info("clearinghouseState",connection_factory=lambda:connection)
+                self.assertNotIsInstance(caught.exception,reader.PublicTransportFailure)
+                self.assertTrue(connection.closed)
+        with self.assertRaises(reader.PublicTransportFailure):
+            reader.fetch_public_info("clearinghouseState",
+                connection_factory=Mock(side_effect=TimeoutError))
+
+    def test_invalid_payload_is_never_recoverable_transport_failure(self):
+        for response in (Response(b"not JSON"),Response(state(),status=503),
+                         Response({"assetPositions":None}),Response(state(),length="invalid")):
+            with self.subTest(response=response):
+                with self.assertRaises(reader.ReadOnlyError) as caught:
+                    reader.fetch_public_info("clearinghouseState",
+                        connection_factory=lambda:Conn(response))
+                self.assertNotIsInstance(caught.exception,reader.PublicTransportFailure)
+
     def test_no_manual_flag_no_io(self):
         with patch.object(reader, "review_once") as call:
             self.assertEqual(reader.main([]), 2)
