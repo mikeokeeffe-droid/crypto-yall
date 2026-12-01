@@ -28,7 +28,7 @@ from testnet_paper_review.emergency_close_one_shot_journal import (
     EmergencyCloseJournal, EmergencyJournalHold, JOURNAL_PATH as RESCUE_PATH
 )
 from testnet_paper_review.testnet_post_ack_public_reconciliation import (
-    _read_public_snapshot,PostAckPublicHold,MAX_READ_SPAN_S
+    _read_public_snapshot,stable_exposure_snapshot,PostAckPublicHold,MAX_READ_SPAN_S
 )
 from testnet_paper_review.testnet_daily_readonly_preflight import fetch_public_info,ReadOnlyError
 from testnet_paper_review.offline_bracket_reconciliation import (
@@ -75,7 +75,7 @@ def inspect_one_shot_exposure(*,
         finish=clock()
         if (type(start) is not int or type(finish) is not int
                 or not 0<=finish-start<=MAX_READ_SPAN_S
-                or a!=b):
+                or stable_exposure_snapshot(a)!=stable_exposure_snapshot(b)):
             raise ExposureWatchHold("HOLD: stale or changing Testnet exposure")
         positions=b["positions"]
         orders=b["basic_orders"]
@@ -149,18 +149,19 @@ def inspect_one_shot_exposure(*,
                 status="PUBLIC_TESTNET_FLAT_ENTRY_SPENT_HOLD"
             )
         try:
-            observation=assess_observed_bracket(
-                plan=recorded.plan,account=TESTNET_ACCOUNT,
-                network="hyperliquid-testnet",
-                response=recorded.response,
-                positions=positions,open_orders=orders,
-                frontend_open_orders=b["detailed_orders"],
-                observation_started_s=start,observation_finished_s=finish,
-                now_s=finish
-            )
-            if (type(observation) is not ProtectionObservation
-                    or observation.allows_trading is not False):
-                raise BracketHold("HOLD: invalid protection evidence")
+            for snapshot in (a,b):
+                observation=assess_observed_bracket(
+                    plan=recorded.plan,account=TESTNET_ACCOUNT,
+                    network="hyperliquid-testnet",
+                    response=recorded.response,
+                    positions=snapshot["positions"],open_orders=snapshot["basic_orders"],
+                    frontend_open_orders=snapshot["detailed_orders"],
+                    observation_started_s=start,observation_finished_s=finish,
+                    now_s=finish
+                )
+                if (type(observation) is not ProtectionObservation
+                        or observation.allows_trading is not False):
+                    raise BracketHold("HOLD: invalid protection evidence")
         except (BracketHold,TypeError,KeyError,ValueError):
             return ExposureWatchResult(
                 account=TESTNET_ACCOUNT,coin="SOL",
