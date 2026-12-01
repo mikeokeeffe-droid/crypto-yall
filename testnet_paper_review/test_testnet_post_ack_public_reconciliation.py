@@ -58,6 +58,41 @@ class TestPostAckPublicReconciliation(unittest.TestCase):
         self.assertEqual(reader.calls,[
             "clearinghouseState","openOrders","frontendOpenOrders"]*2)
 
+    def test_mark_dependent_valuation_changes_do_not_invalidate_protection(self):
+        case=proof()
+        case["positions"][0]["position"].update(
+            unrealizedPnl="0.01",positionValue="19.75",returnOnEquity="0.0005")
+        def move_mark(kind,value):
+            if kind=="clearinghouseState":
+                value["assetPositions"][0]["position"].update(
+                    unrealizedPnl="0.02",positionValue="19.76",returnOnEquity="0.001")
+            return value
+        result,_=run(reader=FakeReads(case,mutate=move_mark))
+        self.assertFalse(result.may_send)
+        self.assertEqual(result.open_protection_count,2)
+
+    def test_exposure_margin_or_entry_changes_still_hold(self):
+        for fields in ({"szi":"0.01"},{"szi":"-0.30"},
+                       {"leverage":{"type":"cross","value":1}},
+                       {"leverage":{"type":"isolated","value":2}},
+                       {"entryPx":"66.41"},{"marginUsed":"99"}):
+            def mutate(kind,value):
+                if kind=="clearinghouseState":
+                    value["assetPositions"][0]["position"].update(fields)
+                return value
+            with self.subTest(fields=fields),self.assertRaises(PostAckPublicHold):
+                run(mutate=mutate)
+
+    def test_invalid_first_snapshot_cannot_be_hidden_by_valid_second(self):
+        case=proof()
+        case["positions"][0]["position"]["szi"]="0.01"
+        def restore(kind,value):
+            if kind=="clearinghouseState":
+                value["assetPositions"]=proof()["positions"]
+            return value
+        with self.assertRaises(PostAckPublicHold):
+            run(reader=FakeReads(case,mutate=restore))
+
     def test_missing_or_changed_stop_between_snapshots_fails_closed(self):
         def drop_stop(kind,value):
             return value[:-1] if kind in ("openOrders","frontendOpenOrders") else value
