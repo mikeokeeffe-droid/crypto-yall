@@ -1,0 +1,45 @@
+# REVIEW ONLY — deliberately inert, not approved for installation or execution.
+# Legacy incident unresolved. Never replace the old service or its alarm.
+[Unit]
+Description=Crypto Yall Testnet monitoring only - legacy incident unresolved (held)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/monitoring-release-not-authorized
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/testnet_watchdog_v2
+# No network or Python entrypoint until separately reviewed commissioning.
+ExecStart=/usr/bin/false
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/testadmin/crypto-yall-testnet-state
+InaccessiblePaths=/home/testadmin/crypto-yall-testnet-state/testnet-agent.key /proc
+BindPaths=/home/testadmin/crypto-yall-watchdog-v2-state
+ReadWritePaths=/home/testadmin/crypto-yall-watchdog-v2-state
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+SystemCallFilter=~@debug pidfd_getfd
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+TimeoutStartSec=12s
+TimeoutStopSec=2s
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# No Install section, timer, heartbeat, approval credential or recovery adapter.
+# Legacy state is not bound into this namespace. Do not initialize a ledger
+# until its independent provenance and commissioning controls are reviewed.
