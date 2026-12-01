@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'testnet_paper_review/**'
+      - 'hyperliquid_executor.py'
       - '.github/workflows/crypto-yall-testnet-daily-rehearsal.yml'
 
 permissions:
