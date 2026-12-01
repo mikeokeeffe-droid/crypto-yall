@@ -38,11 +38,31 @@ class DurableWatchdogTests(unittest.TestCase):
         self.assertTrue(result.needs_operator)
 
     def test_missing_receipt_latches(self):
-        self.assertEqual(self.cycle(lambda: None).incident, "READ_FAILED")
+        self.assertEqual(self.cycle(lambda: None).incident, "UNVERIFIED")
         self.assertTrue(self.cycle().needs_operator)
 
-    def test_read_exception_latches(self):
-        self.assertEqual(self.cycle(Mock(side_effect=TimeoutError)).incident, "READ_FAILED")
+    def test_untyped_exception_is_not_recoverable(self):
+        self.assertEqual(self.cycle(Mock(side_effect=TimeoutError)).incident, "UNVERIFIED")
+
+    def test_initial_typed_transport_failure_is_read_failed(self):
+        from testnet_paper_review.testnet_daily_readonly_preflight import PublicTransportFailure
+        from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
+        reader=Mock(side_effect=PublicTransportFailure)
+        journal=Mock()
+        result=self.cycle(lambda:inspect_one_shot_exposure(reader=reader,journal_factory=journal,
+                                                           clock=lambda:100))
+        self.assertEqual(result.incident,"READ_FAILED")
+        reader.assert_called_once_with("clearinghouseState")
+        journal.assert_not_called()
+
+    def test_partial_transport_failure_is_unverified(self):
+        from testnet_paper_review.testnet_daily_readonly_preflight import PublicTransportFailure
+        from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
+        reader=Mock(side_effect=[{"assetPositions":[{"position":{"coin":"SOL","szi":"0.30"}}]},
+                                 PublicTransportFailure])
+        result=self.cycle(lambda:inspect_one_shot_exposure(reader=reader,clock=lambda:100))
+        self.assertEqual(result.incident,"UNVERIFIED")
+        self.assertEqual(reader.call_count,2)
 
     def test_stale_cycle_latches(self):
         self.assertEqual(self.cycle(times=(1,12)).incident, "STALE_OBSERVATION")
@@ -121,16 +141,55 @@ class DurableWatchdogTests(unittest.TestCase):
             if kind=="clearinghouseState":
                 value["assetPositions"][0]["position"]["szi"]="0.01"
             return value
-        self.assertEqual(self.observed_cycle(mutate).incident,"READ_FAILED")
-        self.assertEqual(self.cycle().incident,"READ_FAILED")
+        self.assertEqual(self.observed_cycle(mutate).incident,"UNVERIFIED")
+        self.assertEqual(self.cycle().incident,"UNVERIFIED")
 
     def test_changed_stop_still_latches_and_survives_restart(self):
         def mutate(kind,value):
             if kind in ("openOrders","frontendOpenOrders"):
                 return value[:-1]
             return value
-        self.assertEqual(self.observed_cycle(mutate).incident,"READ_FAILED")
-        self.assertEqual(self.cycle().incident,"READ_FAILED")
+        self.assertEqual(self.observed_cycle(mutate).incident,"UNVERIFIED")
+        self.assertEqual(self.cycle().incident,"UNVERIFIED")
+
+    def test_disappearing_foreign_exposure_cannot_be_archived_as_transport_failure(self):
+        import hashlib
+        import sqlite3
+        from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
+        from testnet_paper_review.test_testnet_readonly_emergency_watch import Journal
+        from testnet_paper_review.offline_watchdog_recovery_review import RecoveryHold
+        from testnet_paper_review.watchdog_recovery_transaction_review import (
+            ACTION, OperatorApproval, archive_read_failure
+        )
+        reader=Mock(side_effect=[
+            {"assetPositions":[{"position":{"coin":"SOL","szi":"0.30"}}]},[],[],
+            {"assetPositions":[]},[],[]
+        ])
+        def entry(path,*,read_only):
+            self.assertIs(read_only,True)
+            return Journal({"frozen":False,"claim":None})
+        def rescue(path,*,read_only):
+            self.assertIs(read_only,True)
+            return Journal(None)
+        result=self.cycle(lambda:inspect_one_shot_exposure(
+            reader=reader,journal_factory=entry,emergency_factory=rescue,
+            evidence_root=self.root,clock=lambda:100))
+        self.assertEqual(result.incident,"UNVERIFIED")
+        self.assertEqual(reader.call_count,6)
+        for _ in range(2):
+            self.assertEqual(self.cycle().incident,"UNVERIFIED")
+        path=self.root/"watchdog-incidents.sqlite3"
+        backup=path.read_bytes()
+        with sqlite3.connect(path) as db:
+            revision=db.execute("SELECT MAX(revision) FROM watchdog_events").fetchone()[0]
+        approval=OperatorApproval("a"*32,hashlib.sha256(backup).hexdigest(),99,ACTION,revision)
+        observe=Mock(side_effect=[flat(),flat()])
+        with self.assertRaises(RecoveryHold):
+            archive_read_failure(self.root,approval=approval,backup_bytes=backup,
+                                 observe=observe,clock=Mock(side_effect=[100,102,104,105]))
+        observe.assert_not_called()
+        with WatchdogLedger(self.root) as ledger:
+            self.assertEqual(ledger.view(),(0,"UNVERIFIED"))
 
     def test_missing_ledger_prevents_observation(self):
         (self.root / "watchdog-incidents.sqlite3").unlink()
