@@ -68,6 +68,70 @@ class DurableWatchdogTests(unittest.TestCase):
         self.assertFalse(result.may_trade)
         self.assertFalse(result.may_close)
 
+    def observed_cycle(self, mutate):
+        # Exercise the actual observer and durable ledger, with only the
+        # public transport and trading-journal/evidence dependencies mocked.
+        from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
+        from testnet_paper_review.test_testnet_readonly_emergency_watch import Journal, Evidence
+        from testnet_paper_review.test_testnet_post_ack_public_reconciliation import FakeReads
+        from testnet_paper_review.test_offline_bracket_reconciliation import proof
+        from testnet_paper_review.test_offline_signer_boundary import valid
+        from testnet_paper_review.offline_client_order_bundle import build_offline_client_order_bundle
+        from testnet_paper_review.one_shot_protection_evidence import EvidenceReceipt
+        case=proof()
+        inputs=valid()
+        self.assertEqual(inputs["plan"],case["plan"])
+        bundle=build_offline_client_order_bundle(**inputs)
+        record=EvidenceReceipt(plan=case["plan"],bundle=bundle,
+                               response=case["response"],ack_present=True)
+        claim=(bundle.request_id,bundle.plan_hash,bundle.code_sha,"RESPONSE_SEEN")
+        case["positions"][0]["position"].update(
+            unrealizedPnl="0.01",positionValue="19.75",returnOnEquity="0.0005")
+        reader=FakeReads(case,mutate=mutate)
+        def entry(path,*,read_only):
+            self.assertIs(read_only,True)
+            return Journal({"frozen":True,"claim":claim})
+        def rescue(path,*,read_only):
+            self.assertIs(read_only,True)
+            return Journal(None)
+        result=self.cycle(lambda:inspect_one_shot_exposure(
+            reader=reader,journal_factory=entry,emergency_factory=rescue,
+            evidence_factory=lambda:Evidence(record),
+            evidence_root=self.root,clock=lambda:case["now_s"]))
+        self.assertEqual(reader.calls,["clearinghouseState","openOrders","frontendOpenOrders"]*2)
+        return result
+
+    def test_changing_mark_is_bracket_observed_not_read_failed(self):
+        def mutate(kind,value):
+            if kind=="clearinghouseState":
+                value["assetPositions"][0]["position"].update(
+                    unrealizedPnl="0.02",positionValue="19.76",returnOnEquity="0.001")
+            return value
+        result=self.observed_cycle(mutate)
+        self.assertEqual(result.outcome,"BRACKET_OBSERVED")
+        self.assertIsNone(result.incident)
+        self.assertTrue(result.needs_operator)
+        self.assertFalse(result.may_trade)
+        self.assertFalse(result.may_close)
+        with WatchdogLedger(self.root) as ledger:
+            self.assertEqual(ledger.view(),(0,None))
+
+    def test_changed_size_still_latches_and_survives_restart(self):
+        def mutate(kind,value):
+            if kind=="clearinghouseState":
+                value["assetPositions"][0]["position"]["szi"]="0.01"
+            return value
+        self.assertEqual(self.observed_cycle(mutate).incident,"READ_FAILED")
+        self.assertEqual(self.cycle().incident,"READ_FAILED")
+
+    def test_changed_stop_still_latches_and_survives_restart(self):
+        def mutate(kind,value):
+            if kind in ("openOrders","frontendOpenOrders"):
+                return value[:-1]
+            return value
+        self.assertEqual(self.observed_cycle(mutate).incident,"READ_FAILED")
+        self.assertEqual(self.cycle().incident,"READ_FAILED")
+
     def test_missing_ledger_prevents_observation(self):
         (self.root / "watchdog-incidents.sqlite3").unlink()
         inspect = Mock()
