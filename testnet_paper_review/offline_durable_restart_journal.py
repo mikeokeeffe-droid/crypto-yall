@@ -7,6 +7,10 @@ claim is NEVER reusable, even after a synthetic acknowledgment/reconciliation.
 A real sender requires a separate design and independent security review.
 """
 from pathlib import Path
+from dataclasses import asdict
+import hashlib
+import json
+import re
 import os
 import sqlite3
 import tempfile
@@ -24,6 +28,26 @@ ACK_STATES = {
     "rejected": "UNVERIFIED_REJECTION_HOLD",
 }
 UNCERTAIN_STATES = frozenset(ACK_STATES.values())
+
+
+def canonical_fingerprint(value):
+    """Deterministic SHA-256 over synthetic review data; not authentication."""
+    try:
+        raw = json.dumps(asdict(value), sort_keys=True, separators=(",",":"),
+                         ensure_ascii=True, allow_nan=False).encode("ascii")
+    except (TypeError, ValueError) as exc:
+        raise HoldError("HOLD: invalid fingerprint input") from exc
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _digest(value):
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{64}",value) is not None
+
+
+def _binding(intent_digest, plan_digest):
+    if not _digest(intent_digest) or not _digest(plan_digest):
+        raise HoldError("HOLD: invalid intent or bracket fingerprint")
+    return hashlib.sha256(("review-bracket-v1:"+intent_digest+":"+plan_digest).encode("ascii")).hexdigest()
 
 
 def _safe_path(path):
@@ -88,6 +112,8 @@ class DisposableReviewJournal:
                         request_id TEXT UNIQUE NOT NULL,
                         symbol TEXT NOT NULL,
                         writer TEXT NOT NULL,
+                        intent_fingerprint TEXT NOT NULL,
+                        bracket_binding TEXT,
                         state TEXT NOT NULL CHECK(state IN (
                             'STAGED_HOLD', 'UNKNOWN_ACK_HOLD',
                             'UNVERIFIED_FILL_HOLD', 'UNVERIFIED_REJECTION_HOLD',
@@ -122,9 +148,10 @@ class DisposableReviewJournal:
             if controls not in ([(1, 0)], [(1, 1)]):
                 raise HoldError("HOLD: missing or invalid persisted freeze control")
             claims = self.db.execute(
-                "SELECT account FROM review_only_claim"
+                "SELECT account,intent_fingerprint,bracket_binding FROM review_only_claim"
             ).fetchall()
-            if len(claims) > 1 or any(row != (ACCOUNT,) for row in claims):
+            if len(claims) > 1 or any(row[0] != ACCOUNT or not _digest(row[1])
+                    or (row[2] is not None and not _digest(row[2])) for row in claims):
                 raise HoldError("HOLD: foreign or ambiguous journal claim")
         except (sqlite3.DatabaseError, OSError, HoldError) as exc:
             if hasattr(self, "db"):
@@ -184,19 +211,21 @@ class DisposableReviewJournal:
             raise HoldError("HOLD: could not persist review-only freeze") from exc
         return "HOLD: disposable review permanently frozen; no new fixture claim"
 
-    def stage(self, intent, snapshot, *, now_s, writer_id):
+    def stage(self, intent, snapshot, *, now_s, writer_id, plan_fingerprint=None):
         if writer_id != REVIEW_WRITER:
             raise HoldError("HOLD: writer does not match offline review fixture")
         verdict = inspect_synthetic(intent, snapshot, now_s=now_s)
+        intent_digest = canonical_fingerprint(intent)
+        binding = None if plan_fingerprint is None else _binding(intent_digest,plan_fingerprint)
         try:
             self.db.execute("BEGIN IMMEDIATE")
             if self.is_frozen():
                 self.db.execute("ROLLBACK")
                 raise HoldError("HOLD: review-only emergency freeze already latched")
             self.db.execute(
-                "INSERT INTO review_only_claim(account,request_id,symbol,writer,state)"
-                " VALUES (?,?,?,?,?)",
-                (ACCOUNT, intent.request_id, intent.symbol, writer_id, "STAGED_HOLD"),
+                "INSERT INTO review_only_claim(account,request_id,symbol,writer,state,intent_fingerprint,bracket_binding)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (ACCOUNT, intent.request_id, intent.symbol, writer_id, "STAGED_HOLD",intent_digest,binding),
             )
             self.db.execute("COMMIT")
         except sqlite3.DatabaseError as exc:
@@ -226,13 +255,25 @@ class DisposableReviewJournal:
             raise HoldError("HOLD: failed to persist synthetic acknowledgment") from exc
         return "HOLD: independent read-only reconciliation required"
 
-    def reconcile_fixture(self, request_id, *, evidence_fresh, exact_match):
+    def matches_bracket(self, request_id, plan_fingerprint):
+        row = self.db.execute(
+            "SELECT intent_fingerprint,bracket_binding FROM review_only_claim "
+            "WHERE account=? AND request_id=?", (ACCOUNT,request_id)).fetchone()
+        return (row is not None and _digest(row[1]) and
+                _binding(row[0],plan_fingerprint) == row[1])
+
+    def reconcile_fixture(self, request_id, *, evidence_fresh, exact_match, plan_fingerprint=None):
         """Flags are synthetic: never evidence of an actual exchange fill."""
         if type(evidence_fresh) is not bool or type(exact_match) is not bool:
             raise HoldError("HOLD: invalid synthetic reconciliation flags")
         target = "RECONCILED_HOLD" if evidence_fresh and exact_match else "UNRESOLVED_HOLD"
         try:
             self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT bracket_binding FROM review_only_claim WHERE account=? AND request_id=?", (ACCOUNT,request_id)).fetchone()
+            if target == "RECONCILED_HOLD" and row is not None and (row[0] is not None or plan_fingerprint is not None):
+                if not self.matches_bracket(request_id,plan_fingerprint):
+                    self.db.execute("ROLLBACK")
+                    raise HoldError("HOLD: persisted bracket fingerprint mismatch")
             cur = self.db.execute(
                 "UPDATE review_only_claim SET state=? WHERE account=? AND request_id=?"
                 " AND state IN ('UNKNOWN_ACK_HOLD','UNVERIFIED_FILL_HOLD','UNVERIFIED_REJECTION_HOLD')",
