@@ -88,6 +88,46 @@ class OperatorPreviewTests(unittest.TestCase):
         factory.assert_called_once_with(JOURNAL_PATH,read_only=True)
         self.assertFalse(result.may_send)
 
+    def test_real_preview_preserves_existing_wal_database(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from unittest.mock import patch
+        from testnet_paper_review.single_host_live_journal import SingleHostOneShotJournal
+        import testnet_paper_review.testnet_one_shot_operator_preview as module
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"testnet-one-shot.sqlite3"
+            with SingleHostOneShotJournal(path,initialize=True):
+                pass
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(),("wal",))
+            before=path.read_bytes()
+            with patch.object(module,"JOURNAL_PATH",str(path)):
+                result=inspect_one_shot_preview(
+                    public_check=market_receipt,
+                    wallet_loader=lambda:SimpleNamespace(address=AGENT_ADDRESS),
+                    sdk_check=lambda **kw:sdk_receipt(),
+                    journal_factory=SingleHostOneShotJournal)
+            self.assertTrue(result.journal_empty)
+            self.assertFalse(result.may_send)
+            self.assertEqual(path.read_bytes(),before)
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(),("wal",))
+                self.assertEqual(db.execute("SELECT frozen FROM control").fetchall(),[(0,)])
+                self.assertEqual(db.execute("SELECT * FROM one_shot").fetchall(),[])
+
+    def test_ast_journal_boundary_requires_literal_read_only(self):
+        import testnet_paper_review.testnet_one_shot_operator_preview as module
+        tree=ast.parse(Path(module.__file__).read_text())
+        calls=[n for n in ast.walk(tree) if isinstance(n,ast.Call)
+               and isinstance(n.func,ast.Name)
+               and n.func.id in ("journal_factory","SingleHostOneShotJournal")]
+        self.assertEqual(len(calls),1)
+        keywords={kw.arg:kw.value for kw in calls[0].keywords}
+        self.assertEqual(set(keywords),{"read_only"})
+        self.assertIsInstance(keywords["read_only"],ast.Constant)
+        self.assertIs(keywords["read_only"].value,True)
+
     def test_used_frozen_or_broken_journal_holds(self):
         for state in (
             {"frozen":True,"claim":None},
