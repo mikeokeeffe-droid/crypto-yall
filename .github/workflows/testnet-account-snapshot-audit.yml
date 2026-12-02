@@ -1,0 +1,39 @@
+name: TESTNET account snapshot audit (PR, read only)
+
+# A one-shot security review check. It cannot submit, cancel or sign orders.
+# Mocked fixtures only; actual Testnet reads require separate operator action.
+# No schedule, no workflow_dispatch, no exchange keys or writes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/testnet-account-snapshot-audit.yml'
+      - 'testnet_paper_review/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testnet-readonly-snapshot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  account-observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mocked account, balance, agent and market audit (no API)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Checkout requires GitHub access; tests run in an isolated network namespace.
+          sudo -n unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- python3 -B -m unittest \
+            testnet_paper_review.test_testnet_daily_readonly_preflight \
+            testnet_paper_review.test_testnet_spot_funds_probe \
+            testnet_paper_review.test_testnet_public_agent_review \
+            testnet_paper_review.test_testnet_public_sol_market \
+            testnet_paper_review.test_testnet_server_deployment_check -v
+          echo 'HOLD: offline fixtures only; no Testnet requests or permission to trade'

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "status": "HOLD_NOT_APPROVED",
+  "scope": "TESTNET_MONITORING_ONLY",
+  "legacy_incident": {
+    "status": "READ_FAILED",
+    "unresolved": true,
+    "history_incomplete": true,
+    "backup_sha256": null,
+    "original_alarm_preserved": null
+  },
+  "deployment": {
+    "reviewed_commit": null,
+    "independent_review_reference": null,
+    "root_owned_code_verified": null,
+    "dependency_integrity_verified": null,
+    "distinct_state_verified": null,
+    "signer_inaccessible_verified": null,
+    "journals_read_only_verified": null,
+    "legacy_state_isolated_verified": null,
+    "both_senders_disabled_verified": null,
+    "exclusive_process_inventory_verified": null,
+    "testnet_only_endpoint_verified": null
+  },
+  "fresh_observation": {
+    "observed_at_utc": null,
+    "public_receipts_reference": null,
+    "manual_ui_confirmation_reference": null,
+    "positions": null,
+    "open_orders": null,
+    "entry_journal_unused": null,
+    "rescue_journal_unused": null
+  },
+  "notification": {
+    "separate_check_reference": null,
+    "delivery_test_reference": null,
+    "outage_test_reference": null
+  },
+  "approval": {
+    "operator_identity": null,
+    "approval_reference": null,
+    "approved_at_utc": null,
+    "expires_at_utc": null,
+    "commissioned_at_utc": null
+  },
+  "authority": {
+    "monitoring": false,
+    "public_api": false,
+    "heartbeat": false,
+    "trade": false,
+    "close": false,
+    "clear_legacy_incident": false,
+    "mainnet": false
+  }
+}
