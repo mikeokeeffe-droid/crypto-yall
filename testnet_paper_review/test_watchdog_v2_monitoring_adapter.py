@@ -1,5 +1,5 @@
 """Offline candidate adapter checks. No exchange access or real host state."""
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr
 from io import StringIO
 from pathlib import Path
 import os
@@ -60,11 +60,11 @@ class MonitoringAdapterTests(unittest.TestCase):
 
     def test_legacy_or_noncontiguous_history_rejected(self):
         self.initialize()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO watchdog_events VALUES(3,'READ_FAILED')")
         with self.assertRaises(adapter.MonitoringHold):
             adapter._verify_existing_ledger()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DROP TABLE watchdog_events")
         with self.assertRaises(adapter.MonitoringHold):
             adapter._verify_existing_ledger()
