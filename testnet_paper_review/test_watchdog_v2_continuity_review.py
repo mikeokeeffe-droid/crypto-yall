@@ -76,16 +76,22 @@ class V2ContinuityTests(unittest.TestCase):
                          "ProtectSystem=strict","PrivateNetwork=yes","IPAddressDeny=any",
                          "RestrictAddressFamilies=AF_UNIX",
                          "BindReadOnlyPaths=/home/testadmin/crypto-yall-testnet-state",
-                         "InaccessiblePaths=/home/testadmin/crypto-yall-testnet-state/testnet-agent.key /proc",
+                         "InaccessiblePaths=/home/testadmin/crypto-yall-testnet-state/testnet-agent.key /proc /etc/testnet-watchdog-heartbeat.url",
                          "BindPaths="+str(review.STATE_DIRECTORY),
                          "ReadWritePaths="+str(review.STATE_DIRECTORY)):
             self.assertIn(required,lines)
         self.assertEqual([x for x in lines if x.startswith("Exec")],
                          ["ExecStart=/usr/bin/python3 -I -B -c \"import sys; sys.path.insert(0, '/opt/crypto-yall/testnet_watchdog_v2'); from testnet_paper_review.watchdog_v2_monitor_heartbeat_review import main; raise SystemExit(main())\""])
+        self.assertEqual([x for x in lines if x.startswith("LoadCredential")],[
+            "LoadCredential=v2-url:/etc/testnet-watchdog-v2-heartbeat.url",
+            "LoadCredential=legacy-digest:/etc/testnet-watchdog-v2-legacy.sha256",
+            "LoadCredential=deployment.json:/etc/crypto-yall/watchdog-v2/deployment.json",
+            "LoadCredential=approval.json:/etc/crypto-yall/watchdog-v2/approval.json",
+        ])
         for line in lines:
             self.assertNotIn(str(review.LEGACY_DIRECTORY),line)
             self.assertFalse(line.startswith(("[Install]","OnSuccess=","OnFailure=",
-                                              "LoadCredential","WantedBy=","Wants=","Requires=")))
+                                              "WantedBy=","Wants=","Requires=")))
 
 if __name__ == "__main__":
     unittest.main()
