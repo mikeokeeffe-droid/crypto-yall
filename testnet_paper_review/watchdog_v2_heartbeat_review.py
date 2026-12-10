@@ -1,0 +1,47 @@
+"""Candidate heartbeat transport; not a commissioned success signal.
+
+The inert service has no caller. Before release, authenticate the root-owned
+credentials and bind each send to a fresh V2 service invocation, with
+replay prevention. This module alone does NOT establish those properties.
+No exchange access, signer, or incident mutation.
+"""
+from contextlib import closing
+import http.client
+import re
+
+HEARTBEAT_HOLD = True
+HOST = "hc-ping.com"
+_PATTERN = re.compile(r"https://hc-ping\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+
+class HeartbeatHold(RuntimeError):
+    pass
+
+def _destination(v2_url, legacy_url):
+    if type(v2_url) is not str or type(legacy_url) is not str:
+        raise HeartbeatHold("HOLD: invalid heartbeat configuration")
+    v2=_PATTERN.fullmatch(v2_url)
+    old=_PATTERN.fullmatch(legacy_url)
+    if not v2 or not old or v2.group(1)==old.group(1):
+        raise HeartbeatHold("HOLD: invalid or non-distinct heartbeat destination")
+    return "/" + v2.group(1)
+
+def _candidate_send(v2_url, legacy_url):
+    if HEARTBEAT_HOLD is not False:
+        raise HeartbeatHold("HOLD: heartbeat not commissioned")
+    path=_destination(v2_url,legacy_url)
+    # No redirects, retry, response-body logging or user-supplied hostname.
+    try:
+        with closing(http.client.HTTPSConnection(HOST,timeout=10)) as conn:
+            conn.request("POST",path,body="V2 monitoring only; legacy incident unresolved")
+            if conn.getresponse().status!=200:
+                raise HeartbeatHold("HOLD: heartbeat not accepted")
+    except Exception:
+        # Network exceptions can contain the private path.
+        raise HeartbeatHold("HOLD: heartbeat delivery not verified") from None
+
+def main():
+    # No CLI success path, even if the candidate flag is edited.
+    return 2
+
+if __name__=="__main__":
+    raise SystemExit(main())
