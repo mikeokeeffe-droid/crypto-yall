@@ -1,10 +1,12 @@
 """Offline heartbeat transport checks; all URLs synthetic and HTTPS mocked."""
+import hashlib
 import unittest
 from unittest.mock import patch
 from testnet_paper_review import watchdog_v2_heartbeat_review as hb
 
 V2="https://hc-ping.com/11111111-1111-1111-1111-111111111111"
-OLD="https://hc-ping.com/22222222-2222-2222-2222-222222222222"
+OLD_URL="https://hc-ping.com/22222222-2222-2222-2222-222222222222"
+OLD=hashlib.sha256(OLD_URL.encode("ascii")).hexdigest()
 
 class HeartbeatReviewTests(unittest.TestCase):
     def test_hold_blocks_transport(self):
@@ -20,7 +22,7 @@ class HeartbeatReviewTests(unittest.TestCase):
 
     def test_invalid_and_legacy_destinations_rejected(self):
         with patch.object(hb,"HEARTBEAT_HOLD",False),patch.object(hb.http.client,"HTTPSConnection") as connect:
-            for v2,old in ((OLD,OLD),(V2,None),(V2+"/fail",OLD),(V2+"?a=1",OLD),
+            for v2,old in ((OLD_URL,OLD),(V2,None),(V2,OLD_URL),(V2,"0"*63),(V2,"z"*64),(V2+"/fail",OLD),(V2+"?a=1",OLD),
                            (V2.replace("hc-ping.com","example.com"),OLD),(V2+"\n",OLD)):
                 with self.subTest(v2=v2),self.assertRaises(hb.HeartbeatHold):
                     hb._candidate_send(v2,old)
