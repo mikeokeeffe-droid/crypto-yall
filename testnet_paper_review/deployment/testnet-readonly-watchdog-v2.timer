@@ -1,0 +1,15 @@
+# REVIEW ONLY. No installation, enablement or start is authorized.
+[Unit]
+Description=Crypto Yall Testnet V2 monitoring cadence (held)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/monitoring-release-not-authorized
+
+[Timer]
+Unit=testnet-readonly-watchdog-v2.service
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=false
+
+# No Install section. The service itself also remains held and network denied.
