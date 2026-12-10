@@ -16,7 +16,11 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/testadmin/crypto-yall-testnet-state
-InaccessiblePaths=/home/testadmin/crypto-yall-testnet-state/testnet-agent.key /proc
+InaccessiblePaths=/home/testadmin/crypto-yall-testnet-state/testnet-agent.key /proc /etc/testnet-watchdog-heartbeat.url
+LoadCredential=v2-url:/etc/testnet-watchdog-v2-heartbeat.url
+LoadCredential=legacy-digest:/etc/testnet-watchdog-v2-legacy.sha256
+LoadCredential=deployment.json:/etc/crypto-yall/watchdog-v2/deployment.json
+LoadCredential=approval.json:/etc/crypto-yall/watchdog-v2/approval.json
 BindPaths=/home/testadmin/crypto-yall-watchdog-v2-state
 ReadWritePaths=/home/testadmin/crypto-yall-watchdog-v2-state
 PrivateDevices=yes
@@ -40,7 +44,9 @@ Restart=no
 StandardOutput=journal
 StandardError=journal
 
-# No Install section, success trigger, approval credential or recovery adapter.
+# No Install section, success trigger or recovery adapter.
+# Approval and deployment credentials are proposed root-controlled inputs only.
+# They do not exist merely because these directives are declared.
 # The separately held timer is a review candidate only.
 # Legacy state is not bound into this namespace. Do not initialize a ledger
 # until its independent provenance and commissioning controls are reviewed.
