@@ -1,0 +1,40 @@
+# REVIEW ONLY. Do not install, start, enable or connect to the V2 monitor.
+# A success signal must eventually be tied to a fresh independently
+# verified V2 observation, not a manual start or a replayed receipt.
+# Never ping the original watchdog; its unresolved incident remains DOWN.
+[Unit]
+Description=Crypto Yall Testnet V2 heartbeat (monitoring only, legacy incident unresolved, held)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/monitoring-release-not-authorized
+
+[Service]
+Type=oneshot
+# Deliberately no credential binding or network transport before approval.
+ExecStart=/usr/bin/false
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+TimeoutStartSec=12s
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# Future release must independently verify the V2-only root-owned
+# /etc/testnet-watchdog-v2-heartbeat.url credential, reject the legacy
+# destination, prevent replay, and bind the success signal to the
+# commissioned monitor's successful observation. No Install section,
+# timer, or OnSuccess relationship is authorized by this template.
