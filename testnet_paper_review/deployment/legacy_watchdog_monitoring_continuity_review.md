@@ -60,6 +60,59 @@ historical incident, release of a trading hold, or an emergency exit test.
    any step cannot be established. Stop the new monitor on failure without
    altering the original incident or enabling any sender.
 
+## Commissioning configuration checkpoint (2026-12-10)
+
+Reviewed candidate baseline for the following inventory (not an approval):
+`59f12a6616d5bbb40d56d2b35ac698080d7ea8a7`.
+
+Evidence reported during preparation:
+- Ubuntu: 33 V2 offline tests passed across the five test modules at the
+  respective tested revisions; the complete latest revision still needs
+  a single independent test run.
+- Transient sandbox: signing key inaccessible, legacy state hidden,
+  trading state read-only and separate V2 state writable.
+- Separate Secure Monitor check: one minute period and one minute grace;
+  operator confirmed Telegram and email failure notifications.
+- Private V2 heartbeat URL stored on Ubuntu; root ownership and mode
+  0600 verified. Distinct from the legacy URL in the controlled failure test.
+- Operator reported no Testnet positions and no open orders. These are
+  point-in-time reports, not a fresh commissioning receipt.
+- Legacy incident and backup integrity previously checked. The original
+  check must remain untouched. Reconfirm its identity before commissioning.
+
+Final architecture decision for review:
+- Prefer one supervised, non-overlapping V2 invocation that obtains its own
+  fresh read-only observation and sends at most one V2 success heartbeat
+  directly. No externally supplied receipt, separate success trigger, or
+  replayable handoff is needed. The separate heartbeat unit remains inert.
+- Proposed cadence: 15 seconds after completion, with a bounded total
+  service timeout covering both observation and HTTPS delivery. Verify
+  timing against the separate one-minute Healthchecks period/grace.
+- The service must use root-owned immutable code, a private V2 ledger
+  linked to authenticated commissioning provenance, read-only trading
+  state, no signer, no Mainnet or exchange order access, and restricted
+  outbound access to the pinned Testnet read endpoint and Healthchecks.
+- Deliver only the new heartbeat secret to the V2 process through a
+  supervisor-controlled credential. Use an authenticated digest of the
+  legacy destination for the inequality check, rather than disclosing
+  the original secret to the V2 process. The candidate currently accepts
+  both URLs and therefore needs adaptation and independent review.
+- Keep the existing service and heartbeat units inert. A real release
+  unit, credential validation, provenance binding, exclusive execution,
+  restricted network policy and timer remain to be implemented/reviewed.
+  Do not simply toggle the candidate hold constants.
+- Commissioning requires an independently reviewed exact revision and
+  authenticated, explicitly scoped operator approval. A fresh public
+  flat/no-attempt observation and manual UI check are required before
+  starting. Verify that loss of heartbeat alerts on the new check only.
+  No healthy heartbeat before a verified observation. A missing or
+  invalid observation must fail closed.
+
+The latest GitHub workflow results and independent review have not been
+returned. Offline passing results do not replace either requirement.
+The evidence template remains HOLD_NOT_APPROVED; no release or activation
+is authorized by this checkpoint.
+
 ## Trading status
 
 The November 26 SOL release review remains NO-GO. Monitoring continuity
