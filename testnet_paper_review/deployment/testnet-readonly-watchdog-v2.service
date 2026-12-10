@@ -10,8 +10,8 @@ Type=oneshot
 User=testadmin
 Group=testadmin
 WorkingDirectory=/opt/crypto-yall/testnet_watchdog_v2
-# No network or Python entrypoint until separately reviewed commissioning.
-ExecStart=/usr/bin/false
+# Invoke only the inert integration CLI, which always exits with HOLD.
+ExecStart=/usr/bin/python3 -I -B -c "import sys; sys.path.insert(0, '/opt/crypto-yall/testnet_watchdog_v2'); from testnet_paper_review.watchdog_v2_monitor_heartbeat_review import main; raise SystemExit(main())"
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
@@ -34,12 +34,13 @@ AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 UMask=0077
-TimeoutStartSec=12s
+TimeoutStartSec=25s
 TimeoutStopSec=2s
 Restart=no
 StandardOutput=journal
 StandardError=journal
 
-# No Install section, timer, heartbeat, approval credential or recovery adapter.
+# No Install section, success trigger, approval credential or recovery adapter.
+# The separately held timer is a review candidate only.
 # Legacy state is not bound into this namespace. Do not initialize a ledger
 # until its independent provenance and commissioning controls are reviewed.
