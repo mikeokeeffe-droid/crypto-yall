@@ -3,9 +3,11 @@
 The fixed credential mount is defense in depth, not proof of independently
 reviewed deployment. The unit is still inert. A root-controlled supervisor
 must authenticate the approval and independently measure deployment and
-backup identities; this candidate compares records, not actual code bytes.
+backup identities before import. This candidate also measures installed
+package bytes as a defense-in-depth check.
 """
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import stat
 import time
 from testnet_paper_review import watchdog_v2_commissioning_review as approval
 from testnet_paper_review import watchdog_v2_heartbeat_review as heartbeat
+from testnet_paper_review import watchdog_v2_manifest_review as manifest
 
 CREDENTIALS = Path("/run/credentials/testnet-readonly-watchdog-v2.service")
 KEY = Path("/home/testadmin/crypto-yall-testnet-state/testnet-agent.key")
@@ -60,6 +63,10 @@ def _candidate_review():
         if type(expected) is not dict or set(expected)!={"reviewed_commit",
                 "manifest_sha256","legacy_backup_sha256"}:
             raise CredentialHold("HOLD: invalid deployment identity")
+        if (type(expected["manifest_sha256"]) is not str
+                or not hmac.compare_digest(manifest.measure_installed_manifest(),
+                                           expected["manifest_sha256"])):
+            raise CredentialHold("HOLD: installed manifest mismatch")
         url=_read("v2-url",256).decode("ascii").strip()
         digest=_read("legacy-digest",128).decode("ascii").strip()
         heartbeat._destination(url,digest)
