@@ -44,6 +44,7 @@ class CredentialReviewTests(unittest.TestCase):
         self.addCleanup(stack.close)
         stack.enter_context(patch.object(adapter,"REVIEW_HOLD",False))
         stack.enter_context(patch.object(adapter,"_review_context"))
+        stack.enter_context(patch.object(adapter.manifest,"measure_installed_manifest",return_value=self.expected["manifest_sha256"]))
         stack.enter_context(patch.object(adapter.time,"time",return_value=1000))
 
     def test_default_hold_blocks_credential_read(self):
@@ -73,6 +74,13 @@ class CredentialReviewTests(unittest.TestCase):
         self.write("deployment.json",json.dumps(dict(self.expected,reviewed_commit="f"*40)))
         with self.assertRaises(adapter.CredentialHold):
             adapter._candidate_review()
+
+    def test_measured_manifest_mismatch_blocks_approval(self):
+        self.fixture_context()
+        with patch.object(adapter.manifest,"measure_installed_manifest",return_value="f"*64),patch.object(adapter.approval,"validate_record") as validate:
+            with self.assertRaises(adapter.CredentialHold):
+                adapter._candidate_review()
+            validate.assert_not_called()
 
     def test_unsafe_credential_files_rejected(self):
         self.fixture_context()
