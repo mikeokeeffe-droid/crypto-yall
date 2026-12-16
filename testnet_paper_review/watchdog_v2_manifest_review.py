@@ -1,7 +1,7 @@
 """Read-only deployment measurement for the held monitoring candidate.
 
 The measurement is compatible with the existing sorted sha256sum manifest
-for the restricted ASCII filenames accepted here. It is not independent
+using LC_ALL=C for the restricted ASCII filenames accepted here. It is not independent
 approval, interpreter verification, or protection against a malicious root.
 A trusted supervisor must establish those boundaries before importing code.
 """
@@ -28,6 +28,8 @@ def _measure(root, *, owner):
     if not root.is_absolute():
         raise ManifestHold("HOLD: deployment path must be absolute")
     _check(root.lstat(),stat.S_ISDIR,owner)
+    if {p.name for p in root.iterdir()}!={"testnet_paper_review"}:
+        raise ManifestHold("HOLD: unexpected deployment root entry")
     package=root/"testnet_paper_review"
     _check(package.lstat(),stat.S_ISDIR,owner)
     rows=[]
