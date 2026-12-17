@@ -16,7 +16,7 @@ MAX_OBSERVATION_SECONDS = 12
 class IntegrationHold(RuntimeError):
     pass
 
-def _candidate_observe_and_ping(v2_url, legacy_digest):
+def _candidate_observe_and_ping(v2_url, legacy_digest, *, binding_record=None, deployment=None):
     """Observe exactly once, then attempt one success ping only on fresh flat."""
     if (INTEGRATION_HOLD is not False or monitor.COMMISSIONING_HOLD is not False
             or heartbeat.HEARTBEAT_HOLD is not False):
@@ -24,8 +24,10 @@ def _candidate_observe_and_ping(v2_url, legacy_digest):
     try:
         # Validate the distinct destination before observing; never log it.
         heartbeat._destination(v2_url, legacy_digest)
+        if type(binding_record) is not dict or type(deployment) is not dict:
+            raise IntegrationHold("HOLD: missing initial ledger binding inputs")
         started=time.monotonic()
-        result=monitor._candidate_cycle()
+        result=monitor._candidate_cycle(binding_record=binding_record, deployment=deployment)
         ended=time.monotonic()
         if (type(result) is not CycleReceipt or result.outcome!="FLAT"
                 or result.incident is not None or result.needs_operator is not False

@@ -14,12 +14,25 @@ FLAT=CycleReceipt("FLAT",None,False)
 
 class MonitorHeartbeatTests(unittest.TestCase):
     def setUp(self):
+        self.record = {"fixture": "binding"}
+        self.deployment = {"fixture": "deployment"}
         stack=ExitStack()
         self.addCleanup(stack.close)
         self.observe=stack.enter_context(patch.object(integration.monitor,"_candidate_cycle",return_value=FLAT))
         self.send=stack.enter_context(patch.object(integration.heartbeat,"_candidate_send"))
         self.clock=stack.enter_context(patch.object(integration.time,"monotonic",side_effect=[100,102]))
         stack.enter_context(patch("socket.socket",side_effect=AssertionError("network forbidden")))
+
+    def invoke(self, url=V2):
+        return integration._candidate_observe_and_ping(url, OLD,
+            binding_record=self.record, deployment=self.deployment)
+
+    def test_missing_binding_stops_before_observation(self):
+        self.release_fixture()
+        with self.assertRaises(integration.IntegrationHold):
+            integration._candidate_observe_and_ping(V2, OLD)
+        self.observe.assert_not_called()
+        self.send.assert_not_called()
 
     def release_fixture(self):
         stack=ExitStack()
@@ -30,7 +43,7 @@ class MonitorHeartbeatTests(unittest.TestCase):
 
     def test_default_hold_prevents_observation_and_ping(self):
         with self.assertRaises(integration.IntegrationHold):
-            integration._candidate_observe_and_ping(V2,OLD)
+            self.invoke()
         self.observe.assert_not_called()
         self.send.assert_not_called()
 
@@ -40,16 +53,16 @@ class MonitorHeartbeatTests(unittest.TestCase):
                             (integration.monitor,"COMMISSIONING_HOLD"),
                             (integration.heartbeat,"HEARTBEAT_HOLD")):
             with patch.object(module,flag,True),self.assertRaises(integration.IntegrationHold):
-                integration._candidate_observe_and_ping(V2,OLD)
+                self.invoke()
         self.observe.assert_not_called()
         self.send.assert_not_called()
 
     def test_fresh_flat_observation_then_one_ping(self):
         self.release_fixture()
         def verify_order(*args):
-            self.observe.assert_called_once_with()
+            self.observe.assert_called_once_with(binding_record=self.record, deployment=self.deployment)
         self.send.side_effect=verify_order
-        result=integration._candidate_observe_and_ping(V2,OLD)
+        result=self.invoke()
         self.assertIn("LEGACY_UNRESOLVED",result)
         self.send.assert_called_once_with(V2,OLD)
 
@@ -62,7 +75,7 @@ class MonitorHeartbeatTests(unittest.TestCase):
             self.clock.side_effect=[100,102]
             self.observe.return_value=receipt
             with self.assertRaises(integration.IntegrationHold):
-                integration._candidate_observe_and_ping(V2,OLD)
+                self.invoke()
         self.send.assert_not_called()
 
     def test_stale_or_reversed_clock_never_pings(self):
@@ -70,13 +83,13 @@ class MonitorHeartbeatTests(unittest.TestCase):
         for times in ([100,113],[100,99]):
             self.clock.side_effect=times
             with self.assertRaises(integration.IntegrationHold):
-                integration._candidate_observe_and_ping(V2,OLD)
+                self.invoke()
         self.send.assert_not_called()
 
     def test_legacy_destination_rejected_before_observation(self):
         self.release_fixture()
         with self.assertRaises(integration.IntegrationHold):
-            integration._candidate_observe_and_ping(OLD_URL,OLD)
+            self.invoke(OLD_URL)
         self.observe.assert_not_called()
         self.send.assert_not_called()
 
@@ -84,14 +97,14 @@ class MonitorHeartbeatTests(unittest.TestCase):
         self.release_fixture()
         self.observe.side_effect=RuntimeError("observation failed")
         with self.assertRaises(integration.IntegrationHold):
-            integration._candidate_observe_and_ping(V2,OLD)
+            self.invoke()
         self.send.assert_not_called()
 
     def test_delivery_failure_not_success_and_no_retry(self):
         self.release_fixture()
         self.send.side_effect=RuntimeError(V2)
         with self.assertRaises(integration.IntegrationHold) as error:
-            integration._candidate_observe_and_ping(V2,OLD)
+            self.invoke()
         self.assertNotIn(V2,str(error.exception))
         self.send.assert_called_once_with(V2,OLD)
 

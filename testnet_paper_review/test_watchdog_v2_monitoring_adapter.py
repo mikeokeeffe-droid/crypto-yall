@@ -3,6 +3,7 @@ from contextlib import closing, redirect_stderr
 from io import StringIO
 from pathlib import Path
 import os
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -29,6 +30,10 @@ class MonitoringAdapterTests(unittest.TestCase):
     def initialize(self):
         with WatchdogLedger(self.state,initialize=True):
             pass
+        self.deployment = {"reviewed_commit": "a" * 40, "manifest_sha256": "b" * 64,
+                           "legacy_backup_sha256": "c" * 64}
+        self.record = dict(self.deployment, scope=adapter.binding.SCOPE,
+                           initial_ledger_sha256=hashlib.sha256(self.path.read_bytes()).hexdigest())
 
     def test_candidate_holds_without_reading_state(self):
         with patch.object(adapter,"_verify_existing_ledger") as verify:
@@ -86,10 +91,30 @@ class MonitoringAdapterTests(unittest.TestCase):
             adapter._verify_existing_ledger()
         self.observer.assert_not_called()
 
+    def test_missing_or_wrong_binding_blocks_observation(self):
+        self.initialize()
+        with patch.object(adapter,"COMMISSIONING_HOLD",False):
+            with self.assertRaises(adapter.MonitoringHold):
+                adapter._candidate_cycle()
+            self.record["initial_ledger_sha256"] = "d" * 64
+            with self.assertRaises(adapter.MonitoringHold):
+                adapter._candidate_cycle(binding_record=self.record, deployment=self.deployment)
+        self.observer.assert_not_called()
+
+    def test_noninitial_state_rejected_even_with_matching_hash(self):
+        self.initialize()
+        with WatchdogLedger(self.state) as ledger:
+            ledger.begin()
+        self.record["initial_ledger_sha256"] = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        with patch.object(adapter,"COMMISSIONING_HOLD",False):
+            with self.assertRaises(adapter.MonitoringHold):
+                adapter._candidate_cycle(binding_record=self.record, deployment=self.deployment)
+        self.observer.assert_not_called()
+
     def test_integration_only_with_mocked_observation(self):
         self.initialize()
         with patch.object(adapter,"COMMISSIONING_HOLD",False),patch("socket.socket",side_effect=AssertionError("network forbidden")):
-            receipt=adapter._candidate_cycle()
+            receipt=adapter._candidate_cycle(binding_record=self.record, deployment=self.deployment)
         self.observer.assert_called_once_with()
         self.assertEqual(receipt.outcome,"FLAT")
         self.assertFalse(receipt.may_trade)
