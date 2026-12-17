@@ -37,6 +37,7 @@ class ManifestReviewTests(unittest.TestCase):
         self.a.write_bytes(b"first\n")
         extra=self.package/"extra.py"
         extra.write_bytes(b"extra")
+        extra.chmod(0o644)
         self.assertNotEqual(self.measure(),initial)
         extra.unlink()
         self.b.unlink()
