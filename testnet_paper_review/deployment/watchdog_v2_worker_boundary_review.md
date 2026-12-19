@@ -45,10 +45,11 @@ are not protection from malicious root or whole-host rollback.
 The private callbacks are dependency seams, **not an authenticated sandbox
 launcher or a released operational adapter**. Before any service installation:
 
-1. Implement and independently review a fixed, bounded IPC launcher that
-   authenticates the actual unprivileged observer and captures its one result;
-   establish durable physical ledger binding and exclusive ownership across
-   invocations. No externally supplied observation or command is permitted.
+1. Independently review and complete the held fixed IPC launcher candidate
+   described in `watchdog_v2_sandbox_launcher_review.md`. Its actual host
+   identity, systemd lifecycle, executable provenance and exclusive physical
+   ledger binding across invocations still need proof. No externally supplied
+   observation or command is permitted.
 2. Implement the root-controlled approval and context verification, including
    exact reviewed code, interpreter/dependency integrity, legacy backup/alarm
    preservation, both sender holds, current approval, and fresh commissioning
