@@ -27,7 +27,7 @@ from testnet_paper_review import watchdog_v2_sandbox_launcher_review as launcher
 from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
 
 REVIEW_HOLD = True
-VERSION = 2
+VERSION = 3
 DIRECTORY = Path("/etc/crypto-yall/watchdog-v2-supervisor")
 POLICY = "host-policy.json"
 PUBLIC_KEY = "operator-ed25519.pub.der"
@@ -38,7 +38,8 @@ MACHINE_ID = Path("/etc/machine-id")
 APP_ID_KEY = b"crypto-yall/watchdog-v2/host-fingerprint/v1"
 OPENSSL = "/usr/bin/openssl"
 EXECUTABLES = {"python3": Path(launcher.PYTHON), "systemd-run": Path(launcher.SYSTEMD_RUN),
-               "systemctl": Path(launcher.SYSTEMCTL), "openssl": Path(OPENSSL)}
+               "systemctl": Path(launcher.SYSTEMCTL), "openssl": Path(OPENSSL),
+               "systemd-resolved": Path("/usr/lib/systemd/systemd-resolved")}
 MAX_POLICY_BYTES = 8192
 MAX_APPROVAL_BYTES = 16384
 MAX_BACKUP_BYTES = 4 * 1024 * 1024
@@ -49,7 +50,7 @@ ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 IDENTITIES = frozenset(("host_fingerprint", "binding_id", "operator_key_sha256",
     "reviewed_commit", "manifest_sha256", "legacy_backup_sha256",
     "legacy_destination_sha256", "v2_destination_sha256"))
-POLICY_FIELDS = IDENTITIES | {"version", "scope", "operator_reference", "executables", "endpoint_pins"}
+POLICY_FIELDS = IDENTITIES | {"version", "scope", "operator_reference", "executables", "endpoint_hosts"}
 ENVELOPE_FIELDS = frozenset(("version", "scope", "host_fingerprint", "binding_id",
                             "policy_sha256", "operator_key_sha256", "approval"))
 
@@ -253,7 +254,7 @@ def _check_bundle(dirfd, *, owner, binding_id, measure_host, now):
                 or any(not _hex(x) for x in policy["executables"].values())
                 or not _equal(policy["binding_id"], binding_id)):
             raise ContextHold("HOLD: invalid host policy or binding")
-        pins.validate(policy["endpoint_pins"])
+        pins.validate_hosts(policy["endpoint_hosts"])
         public_key = _read_at(dirfd, PUBLIC_KEY, 64, owner=owner)
         if not _equal(policy["operator_key_sha256"], _digest(public_key)):
             raise ContextHold("HOLD: unenrolled operator key")

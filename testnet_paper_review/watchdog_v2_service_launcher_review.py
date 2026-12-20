@@ -1,7 +1,7 @@
 """Held root supervisor service composition; never install or start units here.
 
-Fixed systemd transient commands, distinct worker identities, a signed numeric
-pin per network role and exact unit cleanup. The candidate's IP allow list
+Fixed systemd transient commands, distinct worker identities, a fresh numeric lease from the signed fixed hostname
+per network role and exact unit cleanup. The candidate's IP allow list
 does NOT prove kernel enforcement, TCP-port isolation or TLS destination
 identity by itself. Independent host tests are required before commissioning.
 """
@@ -16,6 +16,7 @@ import subprocess
 from testnet_paper_review import watchdog_v2_authenticated_delivery_review as delivery
 from testnet_paper_review import watchdog_v2_checkpoint_store_review as storage
 from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
+from testnet_paper_review import watchdog_v2_resolver_review as resolver
 from testnet_paper_review import watchdog_v2_host_context_review as host
 from testnet_paper_review import watchdog_v2_integrated_cycle_review as integrated
 from testnet_paper_review import watchdog_v2_sandbox_launcher_review as ipc
@@ -96,7 +97,7 @@ def _argv(unit, pin=None):
     return tuple(args)
 
 
-def _policy_pins(raw, scope):
+def _policy_hosts(raw, scope):
     if (type(scope) is not host._VerifiedScope or
             not hmac.compare_digest(host._digest(raw), scope.policy_sha256)):
         raise ServiceHold("HOLD: endpoint policy is not pinned")
@@ -104,18 +105,18 @@ def _policy_pins(raw, scope):
         policy = host._json(raw, host.MAX_POLICY_BYTES)
         if set(policy) != host.POLICY_FIELDS or policy["binding_id"] != scope.binding_id:
             raise ServiceHold("HOLD: endpoint policy binding mismatch")
-        return pins.validate(policy["endpoint_pins"])
+        return pins.validate_hosts(policy["endpoint_hosts"])
     except Exception:
-        raise ServiceHold("HOLD: endpoint pin policy unverified") from None
+        raise ServiceHold("HOLD: endpoint hostname policy unverified") from None
 
 
-def _held_pins(scope):
+def _held_hosts(scope):
     if REVIEW_HOLD is not False or os.geteuid() != 0:
-        raise ServiceHold("HOLD: endpoint pins not commissioned")
+        raise ServiceHold("HOLD: endpoint hosts not commissioned")
     fd=host._trusted_directory(host.DIRECTORY, private=True)
     try:
         raw=host._read_at(fd,host.POLICY,host.MAX_POLICY_BYTES,owner=0)
-        return _policy_pins(raw,scope)
+        return _policy_hosts(raw,scope)
     finally:
         os.close(fd)
 
@@ -153,9 +154,11 @@ def _stop_and_verify(unit):
 
 class _Services:
     """One invocation; retains every attempted unit name, even partial spawn."""
-    def __init__(self, *, context, endpoints):
+    def __init__(self, *, context, endpoints, resolve=resolver._held_resolve):
         self.context=context
-        self.endpoints=pins.validate(endpoints)
+        self.endpoints=pins.validate_hosts(endpoints)
+        self.resolve=resolve
+        self.leases={}
         self.attempted={}
         self.used=set()
 
@@ -167,7 +170,15 @@ class _Services:
         self.used.add(role)
         self.context.verify()
         unit=PREFIX+role+"-"+secrets.token_hex(12)+".service"
-        argv=_argv(unit,self.endpoints.get(role))
+        pin=None
+        if role!="observer":
+            lease=self.resolve(role)
+            self.context.verify()
+            pin=resolver._address(lease,role)
+            if pin in self.leases.values():
+                raise ServiceHold("HOLD: worker address lease collision")
+            self.leases[role]=pin
+        argv=_argv(unit,pin)
         if role!="observer":
             username=next(p[5:] for p in argv if p.startswith("User="))
             try:
@@ -176,6 +187,8 @@ class _Services:
                 pass
             else:
                 raise ServiceHold("HOLD: dynamic worker identity already exists")
+        if role!="observer" and resolver._address(lease,role)!=pin:
+            raise ServiceHold("HOLD: endpoint lease changed")
         self.attempted[role]=(unit,None)
         child=subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,env=ipc.ENV,close_fds=True)
@@ -223,7 +236,7 @@ def _held_cycle():
         binding=store.load().binding_id
         context=host._held_context(store,binding_id=binding)
         context.verify()
-        endpoints=_held_pins(context.pinned)
+        endpoints=_held_hosts(context.pinned)
         services=_Services(context=context,endpoints=endpoints)
         owner=pwd.getpwnam("testadmin").pw_uid
         if owner==0:

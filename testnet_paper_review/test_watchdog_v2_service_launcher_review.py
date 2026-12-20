@@ -9,6 +9,8 @@ from unittest.mock import Mock, patch
 
 from testnet_paper_review import watchdog_v2_service_launcher_review as svc
 from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
+from testnet_paper_review import watchdog_v2_resolver_review as resolver
+import time
 from testnet_paper_review import watchdog_v2_host_context_review as host
 from testnet_paper_review import watchdog_v2_heartbeat_review as heartbeat
 from testnet_paper_review import watchdog_v2_read_broker_review as broker
@@ -76,17 +78,17 @@ class ServiceTests(unittest.TestCase):
 
     def test_pins_are_bound_to_authenticated_policy(self):
         policy={key:"fixture" for key in host.POLICY_FIELDS}
-        policy.update(binding_id="b"*64,endpoint_pins=PINS)
+        policy.update(binding_id="b"*64,endpoint_hosts=pins.HOSTS)
         raw=host._canonical(policy)
         scope=host._VerifiedScope(host._digest(raw),"c"*64,"b"*64,200)
-        self.assertEqual(svc._policy_pins(raw,scope),PINS)
-        policy["endpoint_pins"]={"broker":"9.9.9.9","heartbeat":"8.8.8.8"}
+        self.assertEqual(svc._policy_hosts(raw,scope),pins.HOSTS)
+        policy["endpoint_hosts"]={"broker":"example.org","heartbeat":"hc-ping.com"}
         with self.assertRaises(svc.ServiceHold):
-            svc._policy_pins(host._canonical(policy),scope)
+            svc._policy_hosts(host._canonical(policy),scope)
 
     def test_held_entrypoints_do_not_spawn_or_stop(self):
         context=Mock()
-        services=svc._Services(context=context,endpoints=PINS)
+        services=svc._Services(context=context,endpoints=pins.HOSTS,resolve=lambda role:resolver._Lease(role,pins.HOSTS[role],PINS[role],time.monotonic()))
         with self.assertRaises(svc.ServiceHold):
             services.spawn("broker")
         with self.assertRaises(svc.ServiceHold):
@@ -121,7 +123,7 @@ class ServiceTests(unittest.TestCase):
             conn.close()
 
     def test_partial_spawn_attempt_keeps_unit_for_cleanup(self):
-        services=svc._Services(context=Mock(),endpoints=PINS)
+        services=svc._Services(context=Mock(),endpoints=pins.HOSTS,resolve=lambda role:resolver._Lease(role,pins.HOSTS[role],PINS[role],time.monotonic()))
         child=Mock()
         child.poll.return_value=None
         with patch.object(svc,"REVIEW_HOLD",False),patch.object(svc.os,"geteuid",return_value=0),patch.object(svc.pwd,"getpwnam",side_effect=KeyError),patch.object(svc.subprocess,"Popen",side_effect=[child,OSError("fixture")]),patch.object(svc,"_stop_and_verify") as clean:
@@ -132,7 +134,7 @@ class ServiceTests(unittest.TestCase):
             child.kill.assert_called_once()
 
     def test_cleanup_failure_does_not_skip_other_unit(self):
-        services=svc._Services(context=Mock(),endpoints=PINS)
+        services=svc._Services(context=Mock(),endpoints=pins.HOSTS,resolve=lambda role:resolver._Lease(role,pins.HOSTS[role],PINS[role],time.monotonic()))
         services.attempted={"observer":(unit("observer"),None),"broker":(unit("broker"),None)}
         with patch.object(svc,"_stop_and_verify",side_effect=[svc.ServiceHold("fixture"),None]) as clean:
             with self.assertRaises(svc.ServiceHold):

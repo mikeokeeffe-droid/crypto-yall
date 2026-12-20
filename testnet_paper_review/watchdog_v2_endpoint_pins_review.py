@@ -1,13 +1,19 @@
-"""Fixed-role public numeric pins, authenticated by the signed host policy.
+"""Fixed DNS names and public numeric address validation.
 
-No resolution, discovery or network entrypoint. The operator must independently
-verify the two address-to-host mappings and renew approval when they change.
-An IP restriction alone is not a port or application-layer egress policy.
+The signed policy fixes the two hostnames; invocation-local numeric leases
+are separately obtained from the held resolver. An IP restriction alone is
+not a port or application-layer egress policy.
 """
 import ipaddress
 import socket
 
 ROLES = ("broker", "heartbeat")
+HOSTS = {"broker":"api.hyperliquid-testnet.xyz","heartbeat":"hc-ping.com"}
+
+def validate_hosts(value):
+    if type(value) is not dict or value != HOSTS:
+        raise PinHold("HOLD: unexpected endpoint hostname policy")
+    return dict(value)
 
 
 class PinHold(ValueError):

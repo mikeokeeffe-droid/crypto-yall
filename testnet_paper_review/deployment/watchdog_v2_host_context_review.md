@@ -15,7 +15,7 @@ release inputs, not files that exist or should be created now**:
 
 | File | Purpose |
 | --- | --- |
-| `host-policy.json` | Independently enrolled host, reviewed commit, deployment manifest digest, binding ID, enrolled public key hash, operator reference, preserved legacy backup hash, distinct approved destination digests, expected executable hashes, and the two independently enrolled numeric endpoint pins (policy version 2; version 1 holds). |
+| `host-policy.json` | Independently enrolled host, reviewed commit, deployment manifest digest, binding ID, enrolled public key hash, operator reference, preserved legacy backup hash, distinct approved destination digests, expected executable hashes, and the two fixed approved endpoint hostnames (policy version 3; earlier versions hold). |
 | `operator-ed25519.pub.der` | Exact enrolled Ed25519 SubjectPublicKeyInfo DER public key, not a private key or an exchange key. |
 | `approval.json` | Canonical signed monitoring-only envelope with exact policy hash, host fingerprint, binding ID, enrolled-key hash, and the scoped commissioning record. |
 | `approval.sig` | Detached 64-byte Ed25519 signature from the independently enrolled operator's off-host key. |
@@ -87,4 +87,4 @@ installation. Expiring approvals need an independently reviewed renewal
 process; never silently extend validity. No candidate hold may be toggled to
 skip these steps. A successful monitoring check is not trading authority.
 
-The endpoint-pin schema and held fixed service launcher are described in [watchdog_v2_service_launcher_review.md](watchdog_v2_service_launcher_review.md). The signed policy now contains distinct broker and heartbeat public IP pins; no fixture IP is an enrollment recommendation.
+The fixed-hostname policy and held service launcher are described in [watchdog_v2_service_launcher_review.md](watchdog_v2_service_launcher_review.md). The two signed hostnames cannot be changed by DNS; numeric leases are invocation-local, resolved through the trusted local resolver. The systemd-resolved executable is additionally measured. Real resolver socket/configuration and OS egress evidence remain required.

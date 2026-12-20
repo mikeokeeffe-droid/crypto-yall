@@ -40,7 +40,7 @@ class HostContextTests(unittest.TestCase):
             "legacy_destination_sha256": "f"*64, "v2_destination_sha256": "a"*64,
             "operator_reference": "fixture-approved-operator",
             "executables": deepcopy(self.measurement["executables"]),
-            "endpoint_pins": {"broker":"1.1.1.1","heartbeat":"8.8.8.8"}}
+            "endpoint_hosts": {"broker":"api.hyperliquid-testnet.xyz","heartbeat":"hc-ping.com"}}
         self.record = {"scope": commissioning.SCOPE,
             **{k: self.policy[k] for k in ("reviewed_commit", "manifest_sha256",
                  "legacy_backup_sha256", "legacy_destination_sha256", "v2_destination_sha256",
@@ -97,13 +97,13 @@ class HostContextTests(unittest.TestCase):
         self.assertEqual(set(result.__dict__), {"policy_sha256", "signed_approval_sha256", "binding_id", "expires_at"})
 
     def test_endpoint_pin_drift_rejected_by_real_signature(self):
-        self.policy["endpoint_pins"]["broker"]="9.9.9.9"
+        self.policy["endpoint_hosts"]["broker"]="example.org"
         self.write_policy()
         with self.assertRaises(ctx.ContextHold):
             self.check()
 
     def test_signed_nonpublic_pin_still_rejected(self):
-        self.policy["endpoint_pins"]["broker"]="127.0.0.1"
+        self.policy["endpoint_hosts"]["broker"]="127.0.0.1"
         self.write_policy()
         self.envelope["policy_sha256"]=ctx._digest(ctx._canonical(self.policy))
         self.sign()
