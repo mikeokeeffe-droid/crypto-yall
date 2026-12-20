@@ -59,10 +59,11 @@ started and no real heartbeat, exchange or trading data is requested.
 
 ## Still required
 
-- Root-controlled host/approval context verifier and an independently
-  reviewed fixed worker executable/dependency identity; confirm actual
-  systemd process and cgroup lifecycle, pipe isolation and cleanup on the
-  intended Ubuntu version. Prove exclusive physical V2 ledger binding across
+- Independently review and complete the held root/approval verifier candidate
+  in `watchdog_v2_host_context_review.md`; establish real enrolled operator
+  trust and full executable/dependency provenance. Confirm actual systemd
+  process and cgroup lifecycle, pipe isolation and cleanup on the intended
+  Ubuntu version. Prove exclusive physical V2 ledger binding across
   invocations, not just within a cycle.
 - Authenticated, minimal egress design for the pinned Testnet read-only
   endpoint (network denial is intentional in this candidate) and separately
