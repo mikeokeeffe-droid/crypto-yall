@@ -10,13 +10,16 @@ untouched; this change does not acknowledge, clear, replace or reset them.
 - The protected checkpoint advances READY → durable PENDING before the
   fresh, invocation-bound private relay. Two distinct child processes use
   private stdin/stdout pipes; the supervisor checks each of exactly six
-  canonical bounded requests and responses, in order, and the final
+  canonical bounded requests and responses, in order, with up to two bounded
+  public protective-order status results in the first detailed reply, and the final
   invocation-bound receipt. A seventh read, trailing data, failed exit,
   partial frame or elapsed deadline denies completion. Neither the observer
   nor relay obtains an exchange socket or a signing credential.
 - Only a clean FLAT receipt and verified SQLite state can advance the
   checkpoint to its next durable READY. The existing worker boundary
-  enforces the exact ledger digest and sequence.
+  enforces the exact ledger digest and sequence. A verified open bracket is
+  an attention-only receipt, not FLAT. The separate active-position checkpoint
+  continuation policy remains unimplemented; do not activate unattended trading.
 - The separate delivery gate re-verifies pinned host/operator context and
   the new checkpoint, checks that the root-owned V2 URL hashes to the
   policy's enrolled V2 digest and differs from the legacy destination

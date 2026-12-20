@@ -66,7 +66,7 @@ def inspect_one_shot_exposure(*,
                               evidence_factory=WriteOnceProtectionEvidence,
                               emergency_factory=EmergencyCloseJournal,
                               clock=None,
-                              evidence_root=None):
+                              evidence_root=None, child_status_reader=None):
     """Observe public owner even if local journal says empty (foreign exposure)."""
     if clock is None:
         clock=lambda:int(time.time())
@@ -167,6 +167,12 @@ def inspect_one_shot_exposure(*,
                 status="PUBLIC_TESTNET_FLAT_ENTRY_SPENT_HOLD"
             )
         try:
+            # The broker has already obtained status evidence between the two
+            # account-wide observations. Consume its private cached records,
+            # NEVER open another connection from the network-denied observer.
+            exact={}
+            if child_status_reader is not None:
+                exact={"bundle":recorded.bundle,"child_statuses":child_status_reader()}
             for snapshot in (a,b):
                 observation=assess_observed_bracket(
                     plan=recorded.plan,account=TESTNET_ACCOUNT,
@@ -175,7 +181,7 @@ def inspect_one_shot_exposure(*,
                     positions=snapshot["positions"],open_orders=snapshot["basic_orders"],
                     frontend_open_orders=snapshot["detailed_orders"],
                     observation_started_s=start,observation_finished_s=finish,
-                    now_s=finish
+                    now_s=finish, **exact
                 )
                 if (type(observation) is not ProtectionObservation
                         or observation.allows_trading is not False):

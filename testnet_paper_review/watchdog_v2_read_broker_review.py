@@ -2,7 +2,8 @@
 
 The network-denied observer is not given a socket, URL, account selector,
 signer, heartbeat credential or exchange API. A future separately enrolled
-unprivileged broker serves exactly six ordered, invocation-bound /info reads.
+unprivileged broker serves six ordered, invocation-bound account reads and at most two
+extra status reads derived solely from its own first detailed order snapshot.
 This is application-level protocol restriction, not a deployed OS egress
 policy or an authenticated process launcher. No real network entrypoint.
 """
@@ -31,7 +32,11 @@ CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
 KINDS = ("clearinghouseState", "openOrders", "frontendOpenOrders") * 2
 MAX_SECONDS = 8.0
 MAX_REQUEST = 384
-MAX_RESPONSE = public.MAX_BYTES + 1024
+MAX_STATUS_BYTES = 65536
+# All six request frames are unchanged. Only the first detailed reply carries
+# bounded supplemental evidence; the observer cannot supply order IDs.
+STATUS_INDEX = 2
+MAX_RESPONSE = public.MAX_BYTES + 2 * MAX_STATUS_BYTES + 2048
 REQUEST_FIELDS = ipc.REQUEST_FIELDS | {"index", "kind"}
 RESPONSE_FIELDS = REQUEST_FIELDS | {"value"}
 
@@ -90,12 +95,74 @@ def _shape(kind, value):
         raise BrokerHold("HOLD: forbidden public read")
 
 
+def _candidate_oids(rows):
+    """Select only exactly one public SOL long TP and SL, no client input."""
+    if type(rows) is not list or len(rows)!=2:
+        return ()
+    by_kind={}
+    seen=set()
+    for row in rows:
+        if type(row) is not dict:
+            return ()
+        kind=row.get("orderType")
+        oid=row.get("oid")
+        if (row.get("coin")!="SOL" or row.get("side")!="A"
+                or row.get("reduceOnly") is not True or row.get("isTrigger") is not True
+                or type(kind) is not str or kind not in ("Take Profit Market","Stop Market")
+                or kind in by_kind or type(oid) is not int or not 1<=oid<=2**64-1
+                or oid in seen):
+            return ()
+        by_kind[kind]=oid
+        seen.add(oid)
+    return (by_kind["Take Profit Market"],by_kind["Stop Market"])
+
+
+def _check_statuses(rows, statuses):
+    """Validate bounded supplemental response against the broker's own rows."""
+    if type(statuses) is not list or len(statuses) not in (0,2):
+        raise BrokerHold("HOLD: malformed supplemental order evidence")
+    if not statuses:
+        return
+    oids=_candidate_oids(rows)
+    if len(oids)!=2:
+        raise BrokerHold("HOLD: unexpected protective status evidence")
+    for record,oid in zip(statuses,oids,strict=True):
+        _check_status_record(record,oid)
+
+
+def _check_status_record(record,oid):
+    if (type(record) is not dict or set(record)!={"queried_oid","result"}
+            or type(record["queried_oid"]) is not int or record["queried_oid"]!=oid
+            or type(record["result"]) is not dict
+            or len(ipc._dump(record["result"]))>MAX_STATUS_BYTES):
+        raise BrokerHold("HOLD: status reply not bound to observed order")
+    result=record["result"]
+    if result.get("status")=="order":
+        envelope=result.get("order")
+        row=envelope.get("order") if type(envelope) is dict else None
+        if type(row) is not dict or type(row.get("oid")) is not int or row["oid"]!=oid:
+            raise BrokerHold("HOLD: status record OID mismatch")
+    elif result.get("status")!="unknownOid":
+        raise BrokerHold("HOLD: invalid public status envelope")
+
+
+def _check_reply(value,challenge,index):
+    fields=RESPONSE_FIELDS | {"child_statuses"} if index==STATUS_INDEX else RESPONSE_FIELDS
+    _check_request(value,challenge,index,fields)
+    _shape(KINDS[index],value["value"])
+    if len(ipc._dump(value["value"]))>public.MAX_BYTES:
+        raise BrokerHold("HOLD: public account response exceeds original bound")
+    if index==STATUS_INDEX:
+        _check_statuses(value["value"],value["child_statuses"])
+
+
 class _BrokerSession:
     """One fixed sequence, attached to one trusted supervisor invocation."""
-    def __init__(self, challenge, *, fetch, clock=time.monotonic):
+    def __init__(self, challenge, *, fetch, clock=time.monotonic, status_fetch=None):
         ipc._request(challenge)
         self.challenge = challenge
         self.fetch = fetch  # private fixture/review seam; never an IPC input
+        self.status_fetch = status_fetch
         self.clock = clock
         self.deadline = clock() + MAX_SECONDS
         self.index = 0
@@ -117,7 +184,24 @@ class _BrokerSession:
             kind = KINDS[self.index]
             result = self.fetch(kind, self.deadline)
             _shape(kind, result)
-            response = ipc._dump(dict(request, value=result))
+            if len(ipc._dump(result))>public.MAX_BYTES:
+                raise BrokerHold("HOLD: public account response exceeds original bound")
+            reply=dict(request,value=result)
+            if self.index==STATUS_INDEX:
+                # The only selectors originate in the just-read account view.
+                # No parameter in an observer request can affect them.
+                records=[]
+                if self.status_fetch is not None:
+                    for oid in _candidate_oids(result):
+                        _remaining(self.deadline,self.clock)
+                        record=self.status_fetch(oid,self.deadline)
+                        wrapped={"queried_oid":oid,"result":record}
+                        _check_status_record(wrapped,oid)
+                        records.append(wrapped)
+                        _remaining(self.deadline,self.clock)
+                _check_statuses(result,records)
+                reply["child_statuses"]=records
+            response = ipc._dump(reply)
             if len(response) > MAX_RESPONSE:
                 raise BrokerHold("HOLD: public evidence exceeded broker bound")
             _remaining(self.deadline, self.clock)
@@ -136,6 +220,7 @@ class _BrokerReader:
         ipc._request(challenge)
         self.challenge = challenge
         self.exchange = exchange
+        self._statuses = None
         self.index = 0
         self.failed = False
 
@@ -147,13 +232,21 @@ class _BrokerReader:
         try:
             request = ipc._dump(_request(self.challenge, self.index))
             response = _document(self.exchange(request), MAX_RESPONSE)
-            _check_request(response, self.challenge, self.index, RESPONSE_FIELDS)
-            _shape(kind, response["value"])
+            _check_reply(response,self.challenge,self.index)
+            if self.index==STATUS_INDEX:
+                self._statuses=tuple(row["result"] for row in response["child_statuses"])
             self.index += 1
             self.failed = False
             return response["value"]
         except Exception:
             raise BrokerHold("HOLD: observer broker response unverified") from None
+
+
+    def child_statuses(self):
+        """Cached in-invocation evidence only; never initiates a request."""
+        if self.failed or self.index!=len(KINDS) or self._statuses is None:
+            raise BrokerHold("HOLD: incomplete protective observation")
+        return self._statuses
 
 
 def _read_frame(stream, maximum):
@@ -264,6 +357,31 @@ def _fixed_fetch(kind, deadline, *, pin=None):
     return public.fetch_public_info(kind, connection_factory=lambda: _PinnedInfoConnection(deadline, pin=pin))
 
 
+def _fixed_order_status(oid,deadline,*,pin=None):
+    """Fixed Testnet /info only, with the broker's numeric observed OID."""
+    if REVIEW_HOLD is not False or type(oid) is not int or not 1<=oid<=2**64-1:
+        raise BrokerHold("HOLD: public order status transport not available")
+    if public.HOST!=HOST or public.PATH!="/info":
+        raise BrokerHold("HOLD: unexpected public endpoint")
+    # Same numeric pinned TLS transport as the account reads, no DNS/host
+    # fallback. No owner, URL or order selector is supplied by the observer.
+    pins.numeric(pin)
+    conn=_PinnedInfoConnection(deadline,pin=pin)
+    try:
+        payload=ipc._dump({"type":"orderStatus","user":public.EXPECTED_ACCOUNT,"oid":oid})
+        conn.request("POST","/info",body=payload,headers={"Content-Type":"application/json",
+            "Accept":"application/json","Connection":"close"})
+        reply=conn.getresponse()
+        if reply.status!=200:
+            raise BrokerHold("HOLD: public order status rejected")
+        size=reply.getheader("Content-Length")
+        if size is not None and (not size.isascii() or not size.isdecimal() or int(size)>MAX_STATUS_BYTES):
+            raise BrokerHold("HOLD: oversized public order status")
+        return ipc._json(reply.read(MAX_STATUS_BYTES+1),MAX_STATUS_BYTES)
+    finally:
+        conn.close()
+
+
 def _held_broker_session(challenge, *, pin=None):
     if REVIEW_HOLD is not False or os.geteuid() == 0:
         raise BrokerHold("HOLD: egress broker not commissioned")
@@ -276,7 +394,8 @@ def _held_broker_session(challenge, *, pin=None):
            "/etc/crypto-yall/watchdog-v2-supervisor")):
         raise BrokerHold("HOLD: broker credential isolation not established")
     pins.numeric(pin)  # mandatory; the released adapter never resolves DNS
-    return _BrokerSession(challenge, fetch=lambda kind, deadline: _fixed_fetch(kind, deadline, pin=pin))
+    return _BrokerSession(challenge, fetch=lambda kind, deadline: _fixed_fetch(kind, deadline, pin=pin),
+        status_fetch=lambda oid, deadline:_fixed_order_status(oid,deadline,pin=pin))
 
 
 def _held_observer_over_broker(challenge, *, input_stream, output_stream):
@@ -292,7 +411,7 @@ def _held_observer_over_broker(challenge, *, input_stream, output_stream):
         input_stream, output_stream, request))
 
     def inspect():
-        receipt = inspect_one_shot_exposure(reader=reader)
+        receipt = inspect_one_shot_exposure(reader=reader, child_status_reader=reader.child_statuses)
         if (reader.failed or reader.index != len(KINDS)
                 or receipt.stage == "ENTRY_CONSUMED_BUT_FLAT"):
             raise BrokerHold("HOLD: incomplete or unexpected broker observation")
