@@ -1,0 +1,19 @@
+# Supervised SOL Testnet transport fixture — separate from the Daily bot
+
+**REVIEW HOLD. No order has been placed.** This is an operator-requested, one-entry, virtual-funds transport exercise, not a Daily buy signal. The direction is long only to exercise the bracket mechanics; it is not a market recommendation. The original automated entry and emergency senders remain held; their journals, V2 deployment and legacy incident must not be changed.
+
+## Exact boundaries
+
+- Fixed Hyperliquid Testnet account, Testnet hostname, pinned Testnet agent and reviewed SDK 0.24.0; SDK L1 signing uses `is_mainnet=False`. No Mainnet, transfer, leverage change, automated close, cancel, scheduler, wallet seed or new credential.
+- Fresh public flatness, available unified virtual USDC, active agent and SOL isolated 1x; existing entry/rescue journals must be unspent, no original bracket evidence. Operator must confirm the other authorised agent and all other writers are idle and must have the Testnet UI open for manual management. A local directory/claim is not cross-host fencing.
+- One SOL IOC entry of $12–$20 at worst approved entry price; market-trigger opposite-side reduce-only TP and SL grouped using `normalTpsl`. Approximate 2% / 1% trigger distances from reference, with explicit downside limit buffer on exits. Low liquidity/gaps/partial fills can defeat the limits or trigger protection; these are not guaranteed losses/returns.
+- Exact plan, code manifest, unique cloids and short expiry; new quote/metadata rechecked following interactive approval. A >0.25% reference change or expired intent stops before claim. A new private directory and fsynced intent are created exclusively once before signing; response and observation are separate write-once records. Unknown ACK, partial fill, missing/incorrect exits, interrupted write or timeout => no retry; immediately inspect the Testnet UI and manually manage any position and residual orders. No secrets/signatures saved in evidence.
+- A single direct TLS POST to the fixed Testnet `/exchange`, preserving the SDK-signed dictionary order. No redirect, retry or Mainnet fallback. Independently read position and both order views after submission; a flat observation alone does not establish that a trade filled. Even a matching bracket must be manually closed at the end of the supervised exercise and the account verified flat with zero orders.
+
+## Before any release
+
+1. Review exact commit and separately stage package without replacing either watchdog. The offline tests use fake signing/POST; the SDK itself is not installed in the offline development executor. The official SDK 0.24.0 source was consulted for the wire encoder/signing call. Test the real SDK `--preview` on the dedicated host (which reads only public data and old journals; no private key loaded or order). Do not confuse preview with execution authority.
+2. Confirm Testnet UI access, manual close and cancel ability, other agent/process idle, and one deliberate execution approval; no Mainnet account or live funds. Release needs a separate reviewed change to this *new* adapter's `REVIEW_HOLD`, never the old sender flags. If any gate fails do not override it.
+3. Run only interactively as testadmin, not CI or timer. Do not copy isolated snippets, clear the trial record, replay the action or attempt emergency automated rescue. Inspect Testnet on any uncertainty. No automated Daily strategy or V2 commissioning approval is implied.
+
+The 13 offline tests exercise fresh-plan validation, exact three-child wire shape and cap, altered requests, Testnet-domain signing arguments through a mock, permanent claim and no retry, unknown ACK, fixed host transport through a mock, bracket observation and missing stop. A successful real SDK preview and human-supervised live Testnet execution are not yet demonstrated.

@@ -1,0 +1,126 @@
+"""Offline-only tests: no SDK signing key, external requests or service changes."""
+import copy
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from testnet_paper_review import supervised_sol_testnet_trial as t
+
+
+def plan():
+    return t.build_plan(mid="60.179",decimals=2,asset=5,manifest="a"*64,now=100,request_id="b"*32)
+
+
+def wire(p):
+    return {"type":"order","orders":[{"a":p.asset,"b":o["is_buy"],"p":o["limit_px"],
+        "s":o["sz"],"r":o["reduce_only"],"t":copy.deepcopy(o["order_type"]),"c":o["cloid"]}
+        for o in t._bundle(p).orders],"grouping":"normalTpsl"}
+
+
+class TrialTests(unittest.TestCase):
+    def test_exact_price_cap_and_long_bracket(self):
+        p=plan();self.assertEqual(p.quantity,"0.33");self.assertLessEqual(Decimal(p.entry)*Decimal(p.quantity),20)
+        self.assertLess(Decimal(p.stop_limit),Decimal(p.stop));self.assertLess(Decimal(p.stop),Decimal(p.reference))
+        self.assertLess(Decimal(p.reference),Decimal(p.take));self.assertLess(Decimal(p.take_limit),Decimal(p.take))
+        t._validate_wire(p,wire(p))
+        self.assertEqual(len({o["c"] for o in wire(p)["orders"]}),3)
+
+    def test_mutated_plan(self):
+        for values in ({"endpoint":"https://api.hyperliquid.xyz"},{"agent":"bad"},
+                       {"quantity":"1"},{"entry":"10"},{"stop":"1"}):
+            with self.subTest(values=values),self.assertRaises(t.TrialHold):t._validate_plan(replace(plan(),**values),101)
+
+    def test_expired_plan(self):
+        with self.assertRaises(t.TrialHold):t._validate_plan(plan(),160)
+
+    def test_drift_and_metadata(self):
+        for s in (("65",2,5),("60.179",3,5),("60.179",2,6)):
+            with self.subTest(s=s),self.assertRaises(t.TrialHold):t._fresh(plan(),s,101)
+        t._fresh(plan(),("60.18",2,5),101)
+
+    def test_invalid_wire(self):
+        p=plan()
+        for k,v in (("r",True),("b",False),("p","100"),("s","2"),("a",6),("c","0x0")):
+            a=wire(p);a["orders"][0][k]=v
+            with self.subTest(k=k),self.assertRaises(t.TrialHold):t._validate_wire(p,a)
+        for key,value in (("isMarket",False),("tpsl","tp"),("triggerPx","1")):
+            a=wire(p);a["orders"][2]["t"]["trigger"][key]=value
+            with self.subTest(key=key),self.assertRaises(t.TrialHold):t._validate_wire(p,a)
+        a=wire(p);a["orders"].pop()
+        with self.assertRaises(t.TrialHold):t._validate_wire(p,a)
+
+    def test_one_attempt_and_testnet_signature(self):
+        p=plan();a=wire(p);wallet=SimpleNamespace(address=t.AGENT_ADDRESS)
+        with TemporaryDirectory() as tmp:
+            d=Path(tmp)/"trial"
+            def sign(*args):
+                self.assertTrue((d/"attempt.json").is_file());self.assertIs(args[-1],False)
+                self.assertIsNone(args[2]);return {"r":"fixture","s":"fixture","v":27}
+            signer=Mock(side_effect=sign);post=Mock(return_value={"status":"ok"})
+            kw=dict(plan=p,action=a,wallet=wallet,directory=d,sign=signer,post=post,clock=lambda:101)
+            t._submit(**kw)
+            self.assertTrue((d/"response.json").is_file());self.assertEqual(post.call_count,1)
+            with self.assertRaises(FileExistsError):t._submit(**kw)
+            self.assertEqual(post.call_count,1);self.assertEqual(signer.call_count,1)
+
+    def test_unknown_ack_no_retry(self):
+        with TemporaryDirectory() as tmp:
+            d=Path(tmp)/"trial";post=Mock(side_effect=TimeoutError);sign=Mock(return_value={})
+            kw=dict(plan=plan(),action=wire(plan()),wallet=SimpleNamespace(address=t.AGENT_ADDRESS),directory=d,sign=sign,post=post,clock=lambda:101)
+            with self.assertRaises(TimeoutError):t._submit(**kw)
+            self.assertTrue((d/"attempt.json").is_file());self.assertFalse((d/"response.json").exists())
+            with self.assertRaises(FileExistsError):t._submit(**kw)
+            self.assertEqual(post.call_count,1)
+
+    def test_wrong_signer_and_bad_action_never_claim(self):
+        with TemporaryDirectory() as tmp:
+            d=Path(tmp)/"trial";post=Mock();sign=Mock()
+            kw=dict(plan=plan(),action=wire(plan()),wallet=SimpleNamespace(address="0xwrong"),directory=d,sign=sign,post=post,clock=lambda:101)
+            with self.assertRaises(t.TrialHold):t._submit(**kw)
+            a=wire(plan());a["grouping"]="na";kw.update(wallet=SimpleNamespace(address=t.AGENT_ADDRESS),action=a)
+            with self.assertRaises(t.TrialHold):t._submit(**kw)
+            self.assertFalse(d.exists());post.assert_not_called();sign.assert_not_called()
+
+    def test_hold_public_entrypoint(self):
+        with patch.object(t.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)),patch.object(t.os,"getuid",return_value=1000),patch.object(t,"_snapshot") as s:
+            self.assertEqual(t.main(["--supervised-execute"]),2);s.assert_not_called()
+        self.assertTrue(t.old_entry.ACTIVATION_HOLD);self.assertTrue(t.old_rescue.ACTIVATION_HOLD)
+
+    def test_post_has_fixed_endpoint_and_order(self):
+        a=wire(plan());payload={"action":a,"signature":{},"nonce":1,"vaultAddress":None,"expiresAfter":2}
+        conn=Mock();conn.getresponse.return_value.status=200;conn.getresponse.return_value.read.return_value=b'{"status":"ok"}'
+        with patch.object(t.http.client,"HTTPSConnection",return_value=conn) as factory:
+            self.assertEqual(t._post(payload),{"status":"ok"})
+            self.assertEqual(factory.call_args.args,(t.HOST,443));self.assertEqual(conn.request.call_args.args,("POST","/exchange"))
+            self.assertIn(b'"action":{"type":"order","orders":',conn.request.call_args.kwargs["body"])
+            self.assertEqual(conn.request.call_count,1)
+
+    def test_flat_not_fill_proof(self):
+        with patch.object(t,"fetch_public_info",side_effect=[{"assetPositions":[]},[],[]]):
+            self.assertEqual(t._observe(plan(),{}),"FLAT_OBSERVED_CHECK_FILL_HISTORY_NO_RETRY")
+
+    def test_unknown_with_exposure(self):
+        with patch.object(t,"fetch_public_info",side_effect=[{"assetPositions":[{}]},[],[]]):
+            self.assertEqual(t._observe(plan(),{}),"UNKNOWN_ACK_MANUAL_TESTNET_INSPECTION_REQUIRED")
+
+    def test_exact_live_bracket_observed(self):
+        p=plan()
+        ack={"status":"ok","response":{"data":{"statuses":[{"filled":{"oid":1,"totalSz":p.quantity}},
+            {"resting":{"oid":2}},{"resting":{"oid":3}}]}}}
+        pos={"assetPositions":[{"position":{"coin":"SOL","szi":p.quantity,"leverage":{"type":"isolated","value":1}}}]}
+        orders=[{"oid":i,"coin":"SOL","side":"A","sz":p.quantity,"reduceOnly":True,"isTrigger":True,
+                 "orderType":kind,"triggerPx":price} for i,kind,price in ((2,"Take Profit Market",p.take),(3,"Stop Market",p.stop))]
+        with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders]):
+            self.assertEqual(t._observe(p,ack),"BRACKET_OBSERVED_MANUALLY_CLOSE_AT_END_OF_TRIAL")
+        with patch.object(t,"fetch_public_info",side_effect=[pos,orders[:1],orders[:1]]):
+            self.assertEqual(t._observe(p,ack),"EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED")
+        changed=copy.deepcopy(orders);changed[1]["reduceOnly"]=False
+        with patch.object(t,"fetch_public_info",side_effect=[pos,changed,changed]):
+            self.assertEqual(t._observe(p,ack),"EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED")
+
+
+if __name__=="__main__":unittest.main()
