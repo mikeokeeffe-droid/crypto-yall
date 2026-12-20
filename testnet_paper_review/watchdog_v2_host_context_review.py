@@ -24,9 +24,10 @@ from testnet_paper_review import watchdog_v2_checkpoint_review as checkpoint
 from testnet_paper_review import watchdog_v2_commissioning_review as commissioning
 from testnet_paper_review import watchdog_v2_manifest_review as manifest
 from testnet_paper_review import watchdog_v2_sandbox_launcher_review as launcher
+from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
 
 REVIEW_HOLD = True
-VERSION = 1
+VERSION = 2
 DIRECTORY = Path("/etc/crypto-yall/watchdog-v2-supervisor")
 POLICY = "host-policy.json"
 PUBLIC_KEY = "operator-ed25519.pub.der"
@@ -48,7 +49,7 @@ ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 IDENTITIES = frozenset(("host_fingerprint", "binding_id", "operator_key_sha256",
     "reviewed_commit", "manifest_sha256", "legacy_backup_sha256",
     "legacy_destination_sha256", "v2_destination_sha256"))
-POLICY_FIELDS = IDENTITIES | {"version", "scope", "operator_reference", "executables"}
+POLICY_FIELDS = IDENTITIES | {"version", "scope", "operator_reference", "executables", "endpoint_pins"}
 ENVELOPE_FIELDS = frozenset(("version", "scope", "host_fingerprint", "binding_id",
                             "policy_sha256", "operator_key_sha256", "approval"))
 
@@ -252,6 +253,7 @@ def _check_bundle(dirfd, *, owner, binding_id, measure_host, now):
                 or any(not _hex(x) for x in policy["executables"].values())
                 or not _equal(policy["binding_id"], binding_id)):
             raise ContextHold("HOLD: invalid host policy or binding")
+        pins.validate(policy["endpoint_pins"])
         public_key = _read_at(dirfd, PUBLIC_KEY, 64, owner=owner)
         if not _equal(policy["operator_key_sha256"], _digest(public_key)):
             raise ContextHold("HOLD: unenrolled operator key")

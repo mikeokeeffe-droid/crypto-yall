@@ -13,17 +13,22 @@ REVIEW_HOLD = True
 
 
 def _review_cycle(store, *, binding_id, directory, owner, context,
-                  spawn_pair, read_credential, spawn_delivery):
+                  spawn_pair, read_credential, spawn_delivery,
+                  verify_pair_stopped=lambda: None, verify_delivery_stopped=lambda: None):
     context.verify()
     initial = store.load()
+    def send_child(state, url, legacy):
+        delivery._deliver_child(spawn_delivery(), state, url, legacy)
+        verify_delivery_stopped()
+
     send = delivery._Delivery(store, initial, context=context,
-                              read_credential=read_credential,
-        deliver=lambda state, url, legacy: delivery._deliver_child(
-            spawn_delivery(), state, url, legacy))
+                              read_credential=read_credential, deliver=send_child)
 
     def launch(request):
         observer, broker = spawn_pair()
-        return relay._relay(request, observer, broker)
+        receipt = relay._relay(request, observer, broker)
+        verify_pair_stopped()
+        return receipt
 
     return boundary._review_cycle(store, binding_id=binding_id, directory=directory,
         owner=owner, verify_context=context.verify, deliver_once=send,

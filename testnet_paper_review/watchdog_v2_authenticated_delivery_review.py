@@ -19,6 +19,7 @@ from testnet_paper_review import watchdog_v2_host_context_review as host
 from testnet_paper_review import watchdog_v2_relay_review as relay
 from testnet_paper_review import watchdog_v2_read_broker_review as broker
 from testnet_paper_review import watchdog_v2_sandbox_launcher_review as ipc
+from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
 
 REVIEW_HOLD = True
 URL_FILE = "testnet-watchdog-v2-heartbeat.url"
@@ -141,7 +142,7 @@ def _deliver_child(process, state, url, legacy_digest, *, timeout=MAX_SECONDS):
             raise DeliveryHold("HOLD: delivery process cleanup unverified") from None
 
 
-def _held_delivery_entry():
+def _held_delivery_entry(pin=None):
     if (REVIEW_HOLD is not False or heartbeat.HEARTBEAT_HOLD is not False
             or os.geteuid() == 0):
         return 2
@@ -155,7 +156,9 @@ def _held_delivery_entry():
             str(host.DIRECTORY))):
         return 2
     try:
-        _delivery_protocol(sys.stdin.buffer, sys.stdout.buffer, heartbeat._candidate_send)
+        pins.numeric(pin)
+        _delivery_protocol(sys.stdin.buffer, sys.stdout.buffer,
+                           lambda url, digest: heartbeat._candidate_send(url, digest, pin=pin))
         return 0
     except Exception:
         return 2

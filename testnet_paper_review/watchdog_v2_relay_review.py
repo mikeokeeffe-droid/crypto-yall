@@ -174,11 +174,12 @@ def _held_observer_entry():
         return 2
 
 
-def _held_broker_entry():
+def _held_broker_entry(pin=None):
     if REVIEW_HOLD is not False:
         return 2
     try:
-        _broker_protocol(sys.stdin.buffer, sys.stdout.buffer, broker._held_broker_session)
+        _broker_protocol(sys.stdin.buffer, sys.stdout.buffer,
+                         lambda challenge: broker._held_broker_session(challenge, pin=pin))
         return 0
     except Exception:
         return 2

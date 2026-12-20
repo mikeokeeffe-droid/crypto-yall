@@ -33,9 +33,10 @@ untouched; this change does not acknowledge, clear, replace or reset them.
 
 ## Release blockers
 
-The private integration seams deliberately do not provide a production
-process spawner. An independent host review must implement and establish
-the fixed worker identities, pipe ownership, full service/cgroup cleanup
+The integration seams now have a separate held fixed-launcher candidate
+(described in watchdog_v2_service_launcher_review.md), not a commissioned
+production spawner. An independent host review must establish the fixed
+worker identities, pipe ownership, full service/cgroup cleanup
 (including partial spawn), and distinct OS-level egress enforcement for
 the broker and heartbeat services. A helper process exiting is not proof
 of entire service cgroup quiescence. Independent verification is required

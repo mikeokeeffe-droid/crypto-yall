@@ -134,6 +134,16 @@ d._delivery_protocol(i,o,send)
         self.assertEqual(self.legacy.read_bytes(),b"READ_FAILED fixture")
         self.assertTrue(all(c.returncode==0 for c in self.children))
 
+    def test_unit_cleanup_failure_prevents_ready_and_delivery(self):
+        with self.opened() as store:
+            with self.assertRaises(supervisor.SupervisorHold):
+                integrated._review_cycle(store,binding_id=self.initial.binding_id,directory=self.ledger,
+                    owner=os.getuid(),context=self.context,spawn_pair=self.pair,
+                    read_credential=self.credential,spawn_delivery=self.delivery_child,
+                    verify_pair_stopped=Mock(side_effect=RuntimeError("fixture cleanup failure")))
+            self.assertEqual(store.load().phase,"PENDING")
+        self.send.assert_not_called()
+
     def test_failed_broker_preserves_pending_and_no_delivery(self):
         with self.opened() as store:
             with self.assertRaises((supervisor.SupervisorHold,d.DeliveryHold)):

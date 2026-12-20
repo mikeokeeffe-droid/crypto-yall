@@ -19,6 +19,7 @@ from testnet_paper_review import testnet_daily_readonly_preflight as public
 from testnet_paper_review import watchdog_v2_sandbox_launcher_review as ipc
 from testnet_paper_review import watchdog_v2_worker_boundary_review as boundary
 from testnet_paper_review import watchdog_v2_monitoring_adapter as monitor
+from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
 from testnet_paper_review.testnet_durable_watchdog_cycle import run_cycle
 from testnet_paper_review.testnet_readonly_emergency_watch import inspect_one_shot_exposure
 from testnet_paper_review.watchdog_v2_continuity_review import STATE_DIRECTORY
@@ -217,8 +218,9 @@ def _public_addresses(rows):
 
 class _PinnedInfoConnection(http.client.HTTPSConnection):
     """One numeric public TLS connection, still authenticating the fixed DNS name."""
-    def __init__(self, deadline, *, clock=time.monotonic):
+    def __init__(self, deadline, *, clock=time.monotonic, pin=None):
         self.deadline, self.clock = deadline, clock
+        self.pin = pins.socket_address(pin) if pin is not None else None
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.verify_mode = ssl.CERT_REQUIRED
@@ -232,8 +234,11 @@ class _PinnedInfoConnection(http.client.HTTPSConnection):
         if self.host != HOST or self.port != PORT or self._tunnel_host is not None:
             raise BrokerHold("HOLD: forbidden TLS destination")
         _remaining(self.deadline, self.clock)
-        answers = socket.getaddrinfo(HOST, PORT, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-        family, addr = _public_addresses(answers)[0]  # one connection, no retry/fallback
+        if self.pin is None:  # older review-only transport fixture
+            answers = socket.getaddrinfo(HOST, PORT, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+            family, addr = _public_addresses(answers)[0]
+        else:
+            family, addr = self.pin  # fixed signed pin; no child DNS or fallback
         raw = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         try:
             raw.settimeout(_remaining(self.deadline, self.clock))
@@ -249,17 +254,17 @@ class _PinnedInfoConnection(http.client.HTTPSConnection):
             raise
 
 
-def _fixed_fetch(kind, deadline):
+def _fixed_fetch(kind, deadline, *, pin=None):
     if REVIEW_HOLD is not False:
         raise BrokerHold("HOLD: broker public transport not commissioned")
     if kind not in KINDS or public.HOST != HOST or public.PATH != "/info":
         raise BrokerHold("HOLD: unexpected public endpoint")
     # Reuse the repository's exact fixed-account body, bounded response,
     # no-redirect /info implementation; the observer cannot supply body/URL.
-    return public.fetch_public_info(kind, connection_factory=lambda: _PinnedInfoConnection(deadline))
+    return public.fetch_public_info(kind, connection_factory=lambda: _PinnedInfoConnection(deadline, pin=pin))
 
 
-def _held_broker_session(challenge):
+def _held_broker_session(challenge, *, pin=None):
     if REVIEW_HOLD is not False or os.geteuid() == 0:
         raise BrokerHold("HOLD: egress broker not commissioned")
     # A separate worker sandbox must hide trading/legacy state and credentials.
@@ -270,7 +275,8 @@ def _held_broker_session(challenge):
            "/etc/testnet-watchdog-heartbeat.url", "/etc/testnet-watchdog-v2-heartbeat.url",
            "/etc/crypto-yall/watchdog-v2-supervisor")):
         raise BrokerHold("HOLD: broker credential isolation not established")
-    return _BrokerSession(challenge, fetch=_fixed_fetch)
+    pins.numeric(pin)  # mandatory; the released adapter never resolves DNS
+    return _BrokerSession(challenge, fetch=lambda kind, deadline: _fixed_fetch(kind, deadline, pin=pin))
 
 
 def _held_observer_over_broker(challenge, *, input_stream, output_stream):
