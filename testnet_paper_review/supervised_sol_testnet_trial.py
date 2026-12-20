@@ -29,6 +29,7 @@ import time
 
 from testnet_paper_review import isolated_testnet_sender as old_entry
 from testnet_paper_review import isolated_testnet_emergency_sender as old_rescue
+from testnet_paper_review import supervised_trial_ack_review as ack_review
 from testnet_paper_review.emergency_close_one_shot_journal import EmergencyCloseJournal
 from testnet_paper_review.offline_client_order_bundle import OfflineClientOrderBundle
 from testnet_paper_review.offline_daily_bracket_plan import _price
@@ -52,8 +53,8 @@ MAX_BYTES = 65536
 TTL = 60
 MAX_DRIFT = Decimal("0.0025")
 EXIT_LIMIT_BUFFER = Decimal("0.03")
-# Separate operator-supervised virtual-funds release; original sender holds stay true.
-REVIEW_HOLD = False
+# Prior supervised attempt is consumed; revised acknowledgement review is held.
+REVIEW_HOLD = True
 
 
 class TrialHold(RuntimeError):
@@ -279,7 +280,28 @@ def _submit(*,plan,action,wallet,directory,sign,post,clock):
     return response
 
 
+def _matching_position(plan,positions):
+    if len(positions)!=1:return False
+    pos=positions[0]["position"]
+    leverage=pos.get("leverage",{})
+    return (pos.get("coin")=="SOL" and Decimal(pos["szi"])==Decimal(plan.quantity)
+            and leverage.get("type")=="isolated"
+            and type(leverage.get("value")) is int and leverage["value"]==1)
+
+
+def _matching_bracket(plan,detailed,children):
+    expected={children[0]:("Take Profit Market",Decimal(plan.take),Decimal(plan.take_limit)),
+              children[1]:("Stop Market",Decimal(plan.stop),Decimal(plan.stop_limit))}
+    return (len(detailed)==2 and {o["oid"] for o in detailed}==set(expected)
+            and all(o.get("coin")=="SOL" and o.get("side")=="A"
+                    and o.get("reduceOnly") is True and o.get("isTrigger") is True
+                    and Decimal(o["sz"])==Decimal(plan.quantity)
+                    and expected[o["oid"]]==(o.get("orderType"),Decimal(o["triggerPx"]),Decimal(o["limitPx"]))
+                    for o in detailed))
+
+
 def _observe(plan,response):
+    started=time.monotonic()
     state=fetch_public_info("clearinghouseState")
     basic=fetch_public_info("openOrders")
     detailed=fetch_public_info("frontendOpenOrders")
@@ -288,25 +310,31 @@ def _observe(plan,response):
     if not positions and not detailed:
         return "FLAT_OBSERVED_CHECK_FILL_HISTORY_NO_RETRY"
     bundle=_bundle(plan)
-    if not old_entry.acknowledge_exact_protected_order(response=response,bundle=bundle):
+    try:
+        ack=ack_review.decode_trial_ack(response,bundle)
+    except ack_review.AckHold:
         return "UNKNOWN_ACK_MANUAL_TESTNET_INSPECTION_REQUIRED"
-    if len(positions)!=1 or len(detailed)!=2:
+    if not _matching_position(plan,positions) or len(detailed)!=2:
         return "EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
-    pos=positions[0]["position"]
-    if (pos.get("coin")!="SOL" or Decimal(pos["szi"])!=Decimal(plan.quantity)
-            or pos.get("leverage",{}).get("type")!="isolated"
-            or type(pos.get("leverage",{}).get("value")) is not int
-            or pos["leverage"]["value"]!=1):
+    try:
+        # waitingForTrigger has NO oid; resolve both independent client IDs.
+        children=[ack_review.resolve_live_child(o,oid,ack_review.fetch_order_status(o["cloid"]))
+                  for o,oid in zip(bundle.orders[1:],ack.child_ack_oids,strict=True)]
+        if len({ack.entry_oid,*children})!=3:
+            raise ack_review.AckHold("HOLD: duplicate resolved order IDs")
+    except ack_review.AckHold:
         return "EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
-    statuses=response["response"]["data"]["statuses"]
-    expected={statuses[1]["resting"]["oid"]:("Take Profit Market",Decimal(plan.take)),
-              statuses[2]["resting"]["oid"]:("Stop Market",Decimal(plan.stop))}
-    for order in detailed:
-        if (order.get("coin")!="SOL" or order.get("side")!="A"
-                or order.get("reduceOnly") is not True or order.get("isTrigger") is not True
-                or Decimal(order["sz"])!=Decimal(plan.quantity)
-                or expected.get(order["oid"])!=(order.get("orderType"),Decimal(order["triggerPx"]))):
-            return "EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
+    if not _matching_bracket(plan,detailed,children):
+        return "EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
+    # Cross-check a second account-wide view after resolving the individual
+    # children. A change during these reads is not observed protection.
+    state=fetch_public_info("clearinghouseState")
+    basic=fetch_public_info("openOrders")
+    detailed=fetch_public_info("frontendOpenOrders")
+    verify_consistent_order_views(basic,detailed)
+    if (time.monotonic()-started>15 or not _matching_position(plan,state["assetPositions"])
+            or not _matching_bracket(plan,detailed,children)):
+        return "EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
     return "BRACKET_OBSERVED_MANUALLY_CLOSE_AT_END_OF_TRIAL"
 
 

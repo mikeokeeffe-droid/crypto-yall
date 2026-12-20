@@ -144,18 +144,32 @@ class TrialTests(unittest.TestCase):
 
     def test_exact_live_bracket_observed(self):
         p=plan()
-        ack={"status":"ok","response":{"data":{"statuses":[{"filled":{"oid":1,"totalSz":p.quantity}},
-            {"resting":{"oid":2}},{"resting":{"oid":3}}]}}}
+        ack={"status":"ok","response":{"data":{"statuses":[{"filled":{"oid":1,"totalSz":p.quantity,"avgPx":p.reference}},
+            "waitingForTrigger","waitingForTrigger"]}}}
         pos={"assetPositions":[{"position":{"coin":"SOL","szi":p.quantity,"leverage":{"type":"isolated","value":1}}}]}
-        orders=[{"oid":i,"coin":"SOL","side":"A","sz":p.quantity,"reduceOnly":True,"isTrigger":True,
-                 "orderType":kind,"triggerPx":price} for i,kind,price in ((2,"Take Profit Market",p.take),(3,"Stop Market",p.stop))]
-        with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders]):
-            self.assertEqual(t._observe(p,ack),"BRACKET_OBSERVED_MANUALLY_CLOSE_AT_END_OF_TRIAL")
+        orders=[{"oid":i,"coin":"SOL","side":"A","sz":p.quantity,"origSz":p.quantity,"reduceOnly":True,"isTrigger":True,
+                 "orderType":kind,"triggerPx":price,"limitPx":limit,"cloid":source["cloid"]}
+                for i,kind,price,limit,source in ((2,"Take Profit Market",p.take,p.take_limit,t._bundle(p).orders[1]),
+                (3,"Stop Market",p.stop,p.stop_limit,t._bundle(p).orders[2]))]
+        records=[{"status":"order","order":{"status":"open","order":o}} for o in orders]
+        for children in (["waitingForTrigger","waitingForTrigger"],[{"resting":{"oid":2}},{"resting":{"oid":3}}]):
+            ack["response"]["data"]["statuses"][1:]=children
+            with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders,pos,orders,orders]),patch.object(t.ack_review,"fetch_order_status",side_effect=records) as status:
+                self.assertEqual(t._observe(p,ack),"BRACKET_OBSERVED_MANUALLY_CLOSE_AT_END_OF_TRIAL")
+                self.assertEqual([x.args[0] for x in status.call_args_list],[o["cloid"] for o in orders])
+        hold="EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED"
         with patch.object(t,"fetch_public_info",side_effect=[pos,orders[:1],orders[:1]]):
-            self.assertEqual(t._observe(p,ack),"EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED")
+            self.assertEqual(t._observe(p,ack),hold)
         changed=copy.deepcopy(orders);changed[1]["reduceOnly"]=False
-        with patch.object(t,"fetch_public_info",side_effect=[pos,changed,changed]):
-            self.assertEqual(t._observe(p,ack),"EXPOSURE_UNVERIFIED_MANUAL_TESTNET_CLOSE_REQUIRED")
+        with patch.object(t,"fetch_public_info",side_effect=[pos,changed,changed]),patch.object(t.ack_review,"fetch_order_status",side_effect=records):
+            self.assertEqual(t._observe(p,ack),hold)
+        with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders,{"assetPositions":[]},[],[]]),patch.object(t.ack_review,"fetch_order_status",side_effect=records):
+            self.assertEqual(t._observe(p,ack),hold)
+        with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders,pos,orders,orders]),patch.object(t.ack_review,"fetch_order_status",side_effect=records),patch.object(t.time,"monotonic",side_effect=[0,16]):
+            self.assertEqual(t._observe(p,ack),hold)
+        cancelled=copy.deepcopy(records);cancelled[1]["order"]["status"]="reduceOnlyCanceled"
+        with patch.object(t,"fetch_public_info",side_effect=[pos,orders,orders]),patch.object(t.ack_review,"fetch_order_status",side_effect=cancelled):
+            self.assertEqual(t._observe(p,ack),hold)
 
 
 if __name__=="__main__":unittest.main()
