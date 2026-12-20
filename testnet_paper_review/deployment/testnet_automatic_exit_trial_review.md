@@ -50,3 +50,43 @@ incident; do not reset, replay or reuse its approval.
 
 This is an acceptance checklist, not executable order code or a new trade
 authorisation. The automatic exit test has not yet been run.
+
+## Separate terminal exit evidence review
+
+The read-only candidate `supervised_trial_exit_review.py` reconstructs
+the exact approved bracket from the preserved supervised trial attempt and
+response. It does not import the sender, SDK or signing key, and contains
+no order submission or persistent writes. The historical review selects a
+bounded 30-minute fill window from plan creation, including the initial
+approval interval; an exit outside that window is not verified by this
+candidate. It uses two account-wide flat snapshots and a fixed Testnet
+`userFillsByTime` read (no aggregated fills or retry) together with exact
+historical child identities. Reference: [Hyperliquid info endpoint](https://hyperliquid.gitbook.io/Hyperliquid-docs/for-developers/api/info-endpoint).
+
+A full entry must reconcile with the group ACK and the fill position chain
+must start at zero, reach the approved quantity, and close to zero using
+one closing order. The selected protective order must have an exact matching
+record and execution identity, complete linked fills, and a terminal
+sibling. A trigger status alone, mixed or partial fills, a different
+execution OID, duplicate fills, unrelated activity, a capped fill response
+or inconsistent account views do not prove an automatic exit. If both
+children were reduce-only cancelled and the full close is reconciled to
+another order, the result expressly states that an automatic exit was not
+verified. It cannot infer whether a human or another sender placed that
+closing order. A trigger that creates a different execution ID is a HOLD
+unless a future independently reviewed exchange-supported link is added.
+
+The original preserved trial can be reviewed using the explicit
+`--review-prior-trial` read-only mode on the dedicated host. That records
+no new evidence files and changes no state. The previous manually closed
+trade must not be replayed. A separate automatic-exit supervisor, actual
+Testnet trial approval, active notifications, and deployment commissioning
+remain distinct release requirements. The terminal review always retains
+no trade/close authority.
+
+On 20 December 2026 the operator's screenshot showed the PR #53 isolated
+host rehearsal completing 259 tests successfully with installed SDK 0.24.0
+and a successful transient service result. This supports the tested
+offline code paths on that host; it is not evidence that V2 has been
+commissioned, that sender exclusivity is established, or that automatic
+exits execute correctly on Testnet.
