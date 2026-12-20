@@ -17,9 +17,12 @@ untouched; this change does not acknowledge, clear, replace or reset them.
   nor relay obtains an exchange socket or a signing credential.
 - Only a clean FLAT receipt and verified SQLite state can advance the
   checkpoint to its next durable READY. The existing worker boundary
-  enforces the exact ledger digest and sequence. A verified open bracket is
-  an attention-only receipt, not FLAT. The separate active-position checkpoint
-  continuation policy remains unimplemented; do not activate unattended trading.
+  enforces the exact ledger digest and sequence. The held fixed candidate
+  explicitly opts into WATCHING for an exact BRACKET_OBSERVED receipt, then
+  persists WATCHING_PENDING before each further observation. A missing bracket,
+  uncertain read or flat-after-active outcome cannot return to READY. No flat
+  success heartbeat is sent during WATCHING. See watchdog_v2_active_monitoring_review.md;
+  do not activate unattended trading. Other private callers default to flat-only.
 - The separate delivery gate re-verifies pinned host/operator context and
   the new checkpoint, checks that the root-owned V2 URL hashes to the
   policy's enrolled V2 digest and differs from the legacy destination
