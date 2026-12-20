@@ -19,6 +19,7 @@ from testnet_paper_review import watchdog_v2_checkpoint_review as cp
 DIRECTORY = "/var/lib/crypto-yall/watchdog-v2-supervisor"
 STATE = "checkpoint.json"
 LOCK = "checkpoint.lock"
+GENESIS_COMPLETE = "genesis-complete.json"
 MAX_BYTES = 4096
 REVIEW_HOLD = True
 
@@ -160,6 +161,27 @@ def _lock_directory(dirfd, uid):
         if fd is not None:
             os.close(fd)
 
+def _require_genesis(dirfd,uid,state):
+    """Runtime refuses an anchor without the final durable genesis marker."""
+    try:
+        fd=os.open(GENESIS_COMPLETE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd)
+        with os.fdopen(fd,"rb") as stream:
+            info=os.fstat(stream.fileno())
+            _private(info,uid)
+            if not 0<info.st_size<=MAX_BYTES:
+                raise StoreHold("HOLD: invalid genesis marker length")
+            raw=stream.read(MAX_BYTES+1)
+            if len(raw)!=info.st_size:
+                raise StoreHold("HOLD: genesis marker changed")
+        value=json.loads(raw.decode("ascii"),object_pairs_hook=_unique)
+        if (type(value) is not dict or set(value)!={"binding_id","initial_ledger_sha256"}
+                or value["binding_id"]!=state.binding_id or not cp._hex(value["initial_ledger_sha256"])
+                or (state.sequence==0 and state.ledger_sha256!=value["initial_ledger_sha256"])):
+            raise StoreHold("HOLD: genesis marker not bound to checkpoint")
+    except Exception:
+        raise StoreHold("HOLD: completed genesis not verified") from None
+
+
 @contextmanager
 def _root_store():
     """Held production candidate. Existing root-controlled directory only."""
@@ -176,6 +198,7 @@ def _root_store():
             os.close(fd)
             fd = child
         with _lock_directory(fd, 0) as store:
+            _require_genesis(fd,0,store.load())
             yield store
     finally:
         os.close(fd)

@@ -12,6 +12,11 @@ import hashlib
 import hmac
 import http.client
 import re
+import socket
+import ssl
+import time
+
+from testnet_paper_review import watchdog_v2_endpoint_pins_review as pins
 
 HEARTBEAT_HOLD = True
 HOST = "hc-ping.com"
@@ -30,13 +35,52 @@ def _destination(v2_url, legacy_digest):
         raise HeartbeatHold("HOLD: invalid or non-distinct heartbeat destination")
     return "/" + v2.group(1)
 
-def _candidate_send(v2_url, legacy_digest):
+class _PinnedHeartbeatConnection(http.client.HTTPSConnection):
+    """Fixed TLS hostname and signed numeric pin; no DNS in the child."""
+    def __init__(self, pin, *, clock=time.monotonic):
+        self.address = pins.socket_address(pin)
+        self.clock = clock
+        self.deadline = clock()+10
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        context.load_verify_locations(cafile="/etc/ssl/certs/ca-certificates.crt")
+        super().__init__(HOST, 443, context=context, timeout=self._left())
+
+    def _left(self):
+        left = self.deadline-self.clock()
+        if not 0 < left <= 10:
+            raise HeartbeatHold("HOLD: heartbeat deadline expired")
+        return left
+
+    def connect(self):
+        if HEARTBEAT_HOLD is not False or self.host != HOST or self.port != 443 or self._tunnel_host is not None:
+            raise HeartbeatHold("HOLD: heartbeat transport unavailable")
+        family, address = self.address
+        raw = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+        try:
+            raw.settimeout(self._left())
+            raw.connect(address)
+            raw.settimeout(self._left())
+            self.sock = self._context.wrap_socket(raw, server_hostname=HOST)
+            self.sock.settimeout(self._left())
+        except BaseException:
+            raw.close()
+            if self.sock is not None:
+                self.sock.close()
+                self.sock = None
+            raise
+
+
+def _candidate_send(v2_url, legacy_digest, *, pin=None):
     if HEARTBEAT_HOLD is not False:
         raise HeartbeatHold("HOLD: heartbeat not commissioned")
     path=_destination(v2_url,legacy_digest)
     # No redirects, retry, response-body logging or user-supplied hostname.
     try:
-        with closing(http.client.HTTPSConnection(HOST,timeout=10)) as conn:
+        with closing(_PinnedHeartbeatConnection(pin) if pin is not None else
+                     http.client.HTTPSConnection(HOST,timeout=10)) as conn:
             conn.request("POST",path,body="V2 monitoring only; legacy incident unresolved")
             if conn.getresponse().status!=200:
                 raise HeartbeatHold("HOLD: heartbeat not accepted")
