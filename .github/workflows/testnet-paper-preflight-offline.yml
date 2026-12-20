@@ -2,7 +2,7 @@ name: Testnet paper trading preflight (offline hold only)
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'review/testnet-paper-preflight-20261125']
     paths:
       - 'testnet_paper_review/**'
       - 'strategy.py'
@@ -14,6 +14,12 @@ on:
       - 'backtester.py'
       - '.github/workflows/testnet-paper-preflight-offline.yml'
       - '.github/workflows/hyperliquid-testnet-public-account-status.yml'
+
+  push:
+    branches: ['review/watchdog-v2-worker-boundary-20261219']
+    paths:
+      - 'testnet_paper_review/**'
+      - '.github/workflows/testnet-paper-preflight-offline.yml'
 
 permissions:
   contents: read
