@@ -1,5 +1,8 @@
 """Offline-only tests: no SDK signing key, external requests or service changes."""
 import copy
+from contextlib import ExitStack
+import sys
+from types import ModuleType
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -86,9 +89,41 @@ class TrialTests(unittest.TestCase):
             self.assertFalse(d.exists());post.assert_not_called();sign.assert_not_called()
 
     def test_hold_public_entrypoint(self):
-        with patch.object(t.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)),patch.object(t.os,"getuid",return_value=1000),patch.object(t,"_snapshot") as s:
+        with patch.object(t,"REVIEW_HOLD",True),patch.object(t.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)),patch.object(t.os,"getuid",return_value=1000),patch.object(t,"_snapshot") as s:
             self.assertEqual(t.main(["--supervised-execute"]),2);s.assert_not_called()
         self.assertTrue(t.old_entry.ACTIVATION_HOLD);self.assertTrue(t.old_rescue.ACTIVATION_HOLD)
+
+    def test_no_interactive_terminal_cannot_execute(self):
+        with patch.object(t,"REVIEW_HOLD",False),patch.object(t.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)),patch.object(t.os,"getuid",return_value=1000),patch.object(t.sys.stdin,"isatty",return_value=False),patch.object(t,"_snapshot") as s:
+            self.assertEqual(t.main(["--supervised-execute"]),2);s.assert_not_called()
+
+    def test_operator_prompt_and_fresh_snapshot_before_signing(self):
+        p=plan(); phrase="TESTNET SOL LONG "+t._digest(t.asdict(p))[:12]
+        # Complete command path with mocks only. Nothing here loads a real key.
+        for approval,second,expected in (("NO",("60.18",2,5),False),
+                                        (phrase,("65",2,5),False),
+                                        (phrase,("60.18",2,5),True)):
+            with self.subTest(approval=approval,second=second), TemporaryDirectory() as tmp, ExitStack() as stack:
+                sdk=ModuleType("hyperliquid.utils.signing");sdk.sign_l1_action=Mock()
+                stack.enter_context(patch.dict(sys.modules,{"hyperliquid.utils.signing":sdk}))
+                values={"REVIEW_HOLD":False,"TRIAL_DIR":Path(tmp)/"trial"}
+                for name,value in values.items():stack.enter_context(patch.object(t,name,value))
+                stack.enter_context(patch.object(t.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)))
+                stack.enter_context(patch.object(t.os,"getuid",return_value=1000))
+                stack.enter_context(patch.object(t.sys.stdin,"isatty",return_value=True));stack.enter_context(patch.object(t.sys.stdout,"isatty",return_value=True))
+                stack.enter_context(patch.object(t.importlib.metadata,"version",return_value=t.SDK_VERSION_REVIEWED))
+                stack.enter_context(patch.object(t,"_measure",return_value=p.manifest));stack.enter_context(patch.object(t,"_old_state_held"))
+                stack.enter_context(patch.object(t,"_snapshot",side_effect=[(p.reference,p.decimals,p.asset),second]))
+                stack.enter_context(patch.object(t.time,"time",return_value=100))
+                stack.enter_context(patch.object(t.secrets,"token_hex",return_value=p.request_id))
+                stack.enter_context(patch.object(t,"_wire",return_value=wire(p)))
+                stack.enter_context(patch("builtins.input",return_value=approval))
+                key=stack.enter_context(patch.object(t,"load_local_agent",return_value=SimpleNamespace(address=t.AGENT_ADDRESS)))
+                submit=stack.enter_context(patch.object(t,"_submit",return_value={"status":"ok"}))
+                stack.enter_context(patch.object(t,"_observe",return_value="FLAT_OBSERVED_CHECK_FILL_HISTORY_NO_RETRY"));stack.enter_context(patch.object(t,"_write_once"))
+                stack.enter_context(patch("builtins.print"))
+                self.assertEqual(t.main(["--supervised-execute"]),0 if expected else 2)
+                self.assertEqual(submit.call_count,int(expected));self.assertEqual(key.call_count,int(expected))
 
     def test_post_has_fixed_endpoint_and_order(self):
         a=wire(plan());payload={"action":a,"signature":{},"nonce":1,"vaultAddress":None,"expiresAfter":2}

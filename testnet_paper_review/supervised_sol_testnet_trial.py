@@ -52,8 +52,8 @@ MAX_BYTES = 65536
 TTL = 60
 MAX_DRIFT = Decimal("0.0025")
 EXIT_LIMIT_BUFFER = Decimal("0.03")
-# Release this distinct supervised adapter only after real SDK preview/review.
-REVIEW_HOLD = True
+# Separate operator-supervised virtual-funds release; original sender holds stay true.
+REVIEW_HOLD = False
 
 
 class TrialHold(RuntimeError):
@@ -338,7 +338,7 @@ def main(argv=None):
             print("HOLD: read-only preview; no trade")
             return 0
         phrase="TESTNET SOL LONG "+_digest(asdict(plan))[:12]
-        print("Open Testnet UI now and be ready to manually close; ensure both agents/other senders are idle.")
+        print("By approving, confirm your Testnet UI is open, you can manually close/cancel, and all other agents/senders are idle.")
         print("Original watchdog incident remains unresolved. Missing protection => inspect/close manually; no retry.")
         if input("Approve only this exact virtual-funds plan: type "+phrase+"\n")!=phrase:
             raise TrialHold("HOLD: operator did not approve")
