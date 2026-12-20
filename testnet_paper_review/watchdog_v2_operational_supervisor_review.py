@@ -17,7 +17,7 @@ MAX_SECONDS = 12
 class SupervisorHold(RuntimeError):
     pass
 
-def _cycle(store, *, binding_id, worker, verify_context):
+def _cycle(store, *, binding_id, worker, verify_context,allow_active=False):
     """Run one locked cycle using the supervisor-owned continuity anchor.
 
     Worker interface: snapshot() returns stable verified SQLite bytes,
@@ -34,11 +34,11 @@ def _cycle(store, *, binding_id, worker, verify_context):
         sequence = current.sequence
         started = time.monotonic()
         pending = cp.prepare_cycle(current, binding_id=binding_id,
-            expected_sequence=sequence, snapshot=worker.snapshot())
+            expected_sequence=sequence, snapshot=worker.snapshot(),allow_active=allow_active)
         store.advance(current, pending)
         receipt = worker.observe()
         ready = cp.complete_cycle(pending, binding_id=binding_id,
-            expected_sequence=sequence, snapshot=worker.snapshot(), receipt=receipt)
+            expected_sequence=sequence, snapshot=worker.snapshot(), receipt=receipt,allow_active=allow_active)
         if not 0 <= time.monotonic()-started <= MAX_SECONDS:
             raise SupervisorHold("HOLD: stale monitoring cycle")
         verify_context()
@@ -48,7 +48,12 @@ def _cycle(store, *, binding_id, worker, verify_context):
         verify_context()
         if not 0 <= time.monotonic()-started <= MAX_SECONDS:
             raise SupervisorHold("HOLD: stale monitoring delivery")
-        worker.success()
+        # No delivery capability is exercised for a protected open position.
+        # Only the distinct, durable READY phase can produce a flat heartbeat.
+        if ready.phase=="READY":
+            worker.success()
+        elif ready.phase!="WATCHING":
+            raise SupervisorHold("HOLD: invalid completed monitoring phase")
         return ready.sequence
     except Exception:
         # Worker errors can contain private details. No exception is logged.

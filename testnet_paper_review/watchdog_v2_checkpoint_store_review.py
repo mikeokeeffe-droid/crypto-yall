@@ -43,7 +43,7 @@ def _unique(pairs):
     return result
 
 def _validate(state):
-    if type(state) is not cp.Checkpoint or state.phase not in ("READY", "PENDING"):
+    if type(state) is not cp.Checkpoint or type(state.phase) is not str or state.phase not in cp.PHASES:
         raise StoreHold("HOLD: invalid checkpoint")
     try:
         cp._verify(state, binding_id=state.binding_id,
@@ -90,7 +90,10 @@ class _LockedStore:
             raise
 
     def advance(self, expected, next_state):
-        """Compare-and-swap, allowing only READY->PENDING->READY(n+1).
+        """Compare-and-swap for flat and active monitoring transitions.
+
+        WATCHING_PENDING cannot transition to flat READY. No rollback or
+        reset is allowed for either interrupted pending phase.
 
         A failed persistence call poisons the session; never emit success
         from that invocation. No operation resets PENDING to the old READY.
@@ -100,15 +103,17 @@ class _LockedStore:
         _validate(next_state)
         if self.load() != expected or expected.binding_id != next_state.binding_id:
             raise StoreHold("HOLD: stale or foreign checkpoint")
-        if expected.phase == "READY":
-            valid = (expected.sequence < cp.MAX_SEQUENCE
-                     and next_state.phase == "PENDING"
-                     and next_state.sequence == expected.sequence
-                     and next_state.ledger_sha256 == expected.ledger_sha256)
+        transitions={
+            "READY":("PENDING",),
+            "WATCHING":("WATCHING_PENDING",),
+            "PENDING":("READY","WATCHING"),
+            "WATCHING_PENDING":("WATCHING",),
+        }
+        valid=expected.sequence<cp.MAX_SEQUENCE and next_state.phase in transitions[expected.phase]
+        if expected.phase in cp.START_PHASES:
+            valid=valid and next_state.sequence==expected.sequence and next_state.ledger_sha256==expected.ledger_sha256
         else:
-            valid = (expected.sequence < cp.MAX_SEQUENCE
-                     and next_state.phase == "READY"
-                     and next_state.sequence == expected.sequence + 1)
+            valid=valid and next_state.sequence==expected.sequence+1
         if not valid:
             raise StoreHold("HOLD: invalid checkpoint transition")
         name = ".checkpoint-" + secrets.token_hex(16)

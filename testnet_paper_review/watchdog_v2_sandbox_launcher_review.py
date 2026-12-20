@@ -243,13 +243,14 @@ def _capture(argv, request, *, timeout=LAUNCH_SECONDS):
                     stream.close()
 
 
-def _invoke_bound(store, *, binding_id, verify_context, launch_once):
+def _invoke_bound(store, *, binding_id, verify_context, launch_once,allow_active=False):
     """Shared one-launch protocol under the supervisor's exclusive lock."""
     try:
         verify_context()
         state = store.load()
-        if (type(state) is not checkpoint.Checkpoint or state.phase != "PENDING"
-                or state.binding_id != binding_id):
+        pending=("PENDING","WATCHING_PENDING") if allow_active is True else ("PENDING",)
+        if (type(allow_active) is not bool or type(state) is not checkpoint.Checkpoint
+                or state.phase not in pending or state.binding_id != binding_id):
             raise LauncherHold("HOLD: no matching durable pending checkpoint")
         challenge = _Challenge(secrets.token_hex(32), binding_id, state.sequence)
         result = _accept(challenge, launch_once(_request(challenge)))

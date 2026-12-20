@@ -143,9 +143,12 @@ class _WorkerBoundary:
     The delivery callback is only reached via the supervisor after durable READY.
     A failure poisons this session; it is never reused or retried.
     """
-    def __init__(self, *, store, binding_id, directory, owner, observe_once, deliver_once):
+    def __init__(self, *, store, binding_id, directory, owner, observe_once, deliver_once,allow_active=False):
         self.store = store
         self.binding_id = binding_id
+        if type(allow_active) is not bool:
+            raise BoundaryHold("HOLD: invalid monitoring mode")
+        self.allow_active=allow_active
         self.initial = None
         self.after_digest = None
         self.directory = directory
@@ -166,13 +169,14 @@ class _WorkerBoundary:
             digest = hashlib.sha256(data).hexdigest()
             if self.phase == "NEW":
                 if (type(current) is not checkpoint.Checkpoint
-                        or current.binding_id != self.binding_id or current.phase != "READY"
+                        or current.binding_id != self.binding_id
                         or current.ledger_sha256 != digest):
                     raise BoundaryHold("HOLD: initial checkpoint mismatch")
+                checkpoint.pending_phase(current,allow_active=self.allow_active)
                 self.initial = current
                 self.phase = "PREPARED"
             else:
-                if current != replace(self.initial, phase="PENDING"):
+                if current != replace(self.initial, phase=checkpoint.pending_phase(self.initial,allow_active=self.allow_active)):
                     raise BoundaryHold("HOLD: checkpoint not pending")
                 self.after_digest = digest
                 self.phase = "VERIFIED"
@@ -186,7 +190,7 @@ class _WorkerBoundary:
             raise BoundaryHold("HOLD: unexpected worker invocation")
         self.phase = "FAILED"
         try:
-            if self.store.load() != replace(self.initial, phase="PENDING"):
+            if self.store.load() != replace(self.initial, phase=checkpoint.pending_phase(self.initial,allow_active=self.allow_active)):
                 raise BoundaryHold("HOLD: checkpoint not pending")
             self.receipt = _decode(self._observe_once())
             self.phase = "OBSERVED"
@@ -195,7 +199,8 @@ class _WorkerBoundary:
             raise BoundaryHold("HOLD: worker observation failed") from None
 
     def success(self):
-        if (self.phase != "VERIFIED" or self.receipt != CycleReceipt("FLAT", None, False)):
+        if (self.phase != "VERIFIED" or self.initial.phase!="READY"
+                or self.receipt != CycleReceipt("FLAT", None, False)):
             raise BoundaryHold("HOLD: no verified flat worker cycle")
         self.phase = "FAILED"
         try:
@@ -210,13 +215,13 @@ class _WorkerBoundary:
 
 
 def _review_cycle(store, *, binding_id, directory, owner, observe_once,
-                  deliver_once, verify_context):
+                  deliver_once, verify_context,allow_active=False):
     """Private integration seam; no execution context is authenticated here."""
     worker = _WorkerBoundary(store=store, binding_id=binding_id,
                              directory=directory, owner=owner,
-                             observe_once=observe_once, deliver_once=deliver_once)
+                             observe_once=observe_once, deliver_once=deliver_once,allow_active=allow_active)
     return supervisor._cycle(store, binding_id=binding_id, worker=worker,
-                             verify_context=verify_context)
+                             verify_context=verify_context,allow_active=allow_active)
 
 
 def _held_observer():

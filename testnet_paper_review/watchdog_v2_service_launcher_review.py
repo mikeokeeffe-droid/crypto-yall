@@ -249,7 +249,8 @@ def _held_cycle():
                 read_credential=delivery._held_credential,
                 spawn_delivery=lambda:services.spawn("heartbeat"),
                 verify_pair_stopped=lambda:services.finish(("observer","broker")),
-                verify_delivery_stopped=lambda:services.finish(("heartbeat",)))
+                verify_delivery_stopped=lambda:services.finish(("heartbeat",)),
+                allow_active=True)
         finally:
             services.finish(ROLES)
 

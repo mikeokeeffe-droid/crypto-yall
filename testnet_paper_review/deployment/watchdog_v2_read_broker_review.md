@@ -85,11 +85,12 @@ relay. Nothing was deployed.
 
 ## Release gaps / explicit limits
 
-- The protected checkpoint supervisor still accepts only clean FLAT receipts.
-  Even a verified open bracket remains operator-attention and cannot advance
-  that flat-only checkpoint or send a flat success heartbeat. A distinct reviewed
-  active-monitoring continuation policy is required before unattended open-position
-  monitoring. This revision does not modify checkpoint/heartbeat policy.
+- The separate held active-monitoring candidate now distinguishes verified
+  BRACKET_OBSERVED receipts from FLAT and permits repeated WATCHING cycles.
+  It cannot report flat success while watching and never auto-clears a fault
+  or return to READY after the position disappears. Actual active-position
+  notifications, host commissioning and exit reconciliation remain unverified.
+  See watchdog_v2_active_monitoring_review.md.
 
 - This is an application-level read restriction, **not an installed host
   network firewall or an independently authenticated egress process**. DNS

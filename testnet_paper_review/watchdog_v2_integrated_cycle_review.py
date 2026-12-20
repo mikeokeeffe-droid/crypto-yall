@@ -14,15 +14,22 @@ REVIEW_HOLD = True
 
 def _review_cycle(store, *, binding_id, directory, owner, context,
                   spawn_pair, read_credential, spawn_delivery,
-                  verify_pair_stopped=lambda: None, verify_delivery_stopped=lambda: None):
+                  verify_pair_stopped=lambda: None, verify_delivery_stopped=lambda: None,
+                  allow_active=False):
     context.verify()
     initial = store.load()
     def send_child(state, url, legacy):
         delivery._deliver_child(spawn_delivery(), state, url, legacy)
         verify_delivery_stopped()
 
-    send = delivery._Delivery(store, initial, context=context,
-                              read_credential=read_credential, deliver=send_child)
+    if initial.phase=="WATCHING" and allow_active is True:
+        # Continuing an open position must not even construct a flat delivery
+        # capability, read the heartbeat credential, or spawn a delivery child.
+        def send():
+            raise delivery.DeliveryHold("HOLD: active monitoring cannot deliver flat heartbeat")
+    else:
+        send = delivery._Delivery(store, initial, context=context,
+                                  read_credential=read_credential, deliver=send_child)
 
     def launch(request):
         observer, broker = spawn_pair()
@@ -31,9 +38,9 @@ def _review_cycle(store, *, binding_id, directory, owner, context,
         return receipt
 
     return boundary._review_cycle(store, binding_id=binding_id, directory=directory,
-        owner=owner, verify_context=context.verify, deliver_once=send,
+        owner=owner, verify_context=context.verify, deliver_once=send,allow_active=allow_active,
         observe_once=lambda: ipc._invoke_bound(store, binding_id=binding_id,
-            verify_context=context.verify, launch_once=launch))
+            verify_context=context.verify, launch_once=launch,allow_active=allow_active))
 
 
 def main():

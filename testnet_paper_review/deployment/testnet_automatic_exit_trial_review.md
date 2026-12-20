@@ -18,8 +18,11 @@ incident; do not reset, replay or reuse its approval.
   silently change the strategy or release a sender based on this document.
 - Establish continuous monitoring through the protected active-position
   checkpoint policy, actual separately commissioned notification path, and
-  human readiness to inspect/cancel/close on Testnet. The existing flat-only
-  V2 checkpoint is not sufficient while an open position exists.
+  human readiness to inspect/cancel/close on Testnet. The held active-monitoring
+  review now supports repeated verified bracket observations; it deliberately
+  withholds flat heartbeats and latches on an uncertain or flat-after-active
+  outcome. Commissioning, active-position notifications and terminal exit-fill
+  reconciliation are still required.
 - Require fresh explicit approval of a distinct bounded Testnet-only plan,
   exact manifest, immutable one-shot attempt identity and separate private
   journal. All other senders must remain disabled and independently checked.
