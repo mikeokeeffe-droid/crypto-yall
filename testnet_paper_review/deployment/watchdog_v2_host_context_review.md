@@ -75,8 +75,10 @@ and external independent review must authenticate the complete release.
 The root policy binds the enrolled destination digests; this module does not
 load the live heartbeat URL or demonstrate its actual separation from the
 legacy check. A reviewed delivery/egress adapter must do so without exposing
-legacy or V2 heartbeat credentials to the observer. The current transient
-launcher is intentionally network-denied.
+legacy or V2 heartbeat credentials to the observer. The fixed public broker
+candidate is described in `watchdog_v2_read_broker_review.md`; independent
+host egress/process isolation and actual credential binding still remain.
+The current transient launcher is intentionally network-denied.
 
 A separate authenticated administrator/operator commissioning procedure must
 establish a genuine approved key and policy, verify fresh flat/no-attempt
