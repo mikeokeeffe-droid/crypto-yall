@@ -13,6 +13,11 @@ monitoring. It does not authorize trading or release a journal freeze.
 from dataclasses import dataclass
 import time
 
+from testnet_paper_review.supervised_trial_ack_review import (
+    decode_trial_ack, fetch_order_status, AckHold
+)
+from testnet_paper_review.one_shot_protection_evidence import _validate_pair, EvidenceHold
+
 from testnet_paper_review.offline_bracket_reconciliation import (
     assess_observed_bracket, BracketHold, ProtectionObservation
 )
@@ -82,11 +87,13 @@ def stable_exposure_snapshot(snapshot):
 
 
 def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
-                                network=EXPECTED_NETWORK,
-                                reader=fetch_public_info, clock=None):
+                                network=EXPECTED_NETWORK, bundle=None,
+                                reader=fetch_public_info, clock=None,
+                                status_reader=None):
     """Observe pinned Testnet account twice and require the exact live bracket.
 
-    The ACK is supplied by the isolated sender/operator separately; this
+    The original prepared bundle and unmodified ACK are supplied by the
+    isolated sender/operator separately; this
     reader makes no order submission and never treats the ACK as a trade
     outcome on its own. An unknown ACK is HOLD even if orders are visible.
     """
@@ -98,8 +105,19 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
     if clock is None:
         clock = lambda: int(time.time())
     try:
+        # No plan/bundle-free public reconciliation: legacy fixture parsing
+        # alone cannot independently identify the two approved client IDs.
+        _validate_pair(plan,bundle)
+        decode_trial_ack(response,bundle)
+        # Do not silently escape an injected/restricted transport (e.g. V2
+        # broker). Only the default direct public reader may use direct TLS.
+        if status_reader is None and reader is fetch_public_info:
+            status_reader=fetch_order_status
+        if not callable(status_reader):
+            raise PostAckPublicHold("HOLD: independent client order status reader unavailable")
         begin = clock()
         first = _read_public_snapshot(reader)
+        child_statuses=tuple(status_reader(order["cloid"]) for order in bundle.orders[1:])
         second = _read_public_snapshot(reader)
         end = clock()
         if (type(begin) is not int or type(end) is not int
@@ -114,7 +132,7 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
                 frontend_open_orders=snapshot["detailed_orders"],
                 observation_started_s=begin,
                 observation_finished_s=end,
-                now_s=end,
+                now_s=end, bundle=bundle, child_statuses=child_statuses,
             )
             if type(reviewed) is not ProtectionObservation or reviewed.allows_trading:
                 raise PostAckPublicHold("HOLD: unsupported protection review result")
@@ -132,8 +150,8 @@ def review_public_post_ack_once(*, plan, response, account=EXPECTED_ACCOUNT,
             take_profit_oid=reviewed.take_profit_oid,
             stop_loss_oid=reviewed.stop_loss_oid
         )
-    except (PostAckPublicHold, ReadOnlyError, BracketHold,
-            OSError, TimeoutError, TypeError, ValueError, KeyError) as exc:
+    except (PostAckPublicHold, ReadOnlyError, BracketHold, AckHold, EvidenceHold,
+            OSError, TimeoutError, TypeError, ValueError, KeyError, AttributeError, ArithmeticError) as exc:
         raise PostAckPublicHold(
             "HOLD: TESTNET post-ACK independent public protection not verified"
         ) from exc

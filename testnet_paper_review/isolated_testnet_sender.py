@@ -244,40 +244,17 @@ def send_once(*, exchange, journal, bundle, approval, now_s, plan=None, evidence
 
 
 def acknowledge_exact_protected_order(*, response, bundle):
-    """Strictly validate THREE exchange ACKs; this is never stop-live evidence.
+    """Recognise full entry + both transport ACKs; NEVER live protection.
 
-    Even a matched response needs independent live position and open-order
-    reconciliation before being called protected. Any partial IOC fill, missing
-    child, error, duplicate order ID, or malformed reply is unknown and HOLD.
+    The real Testnet response may have literal waitingForTrigger children,
+    which have no exchange OID. Persist the original response unmodified.
+    Independent client-ID lookups are required for live reconciliation.
     """
-    if type(bundle) is not OfflineClientOrderBundle \
-            or type(response) is not dict or response.get("status") != "ok":
-        return False
-    container = response.get("response")
-    if type(container) is not dict or type(container.get("data")) is not dict:
-        return False
-    statuses = container["data"].get("statuses")
-    if type(statuses) is not list or len(statuses) != 3:
-        return False
-    entry, take, stop = statuses
-    if any(type(x) is not dict for x in (entry,take,stop)):
-        return False
-    if (set(entry) != {"filled"} or set(take) != {"resting"}
-            or set(stop) != {"resting"}):
-        return False
+    from testnet_paper_review.supervised_trial_ack_review import (
+        decode_trial_ack, AckHold
+    )
     try:
-        fill, tp, sl = entry["filled"], take["resting"], stop["resting"]
-        if any(type(x) is not dict for x in (fill,tp,sl)):
-            return False
-        oids = [fill.get("oid"),tp.get("oid"),sl.get("oid")]
-        if any(type(i) is not int or i <= 0 for i in oids) or len(set(oids)) != 3:
-            return False
-        total_sz = fill.get("totalSz")
-        if type(total_sz) is not str or not re.fullmatch(
-                r"(?:0|[1-9][0-9]*)(?:\.[0-9]{1,8})?",total_sz):
-            return False
-        if Decimal(total_sz) != Decimal(bundle.orders[0]["sz"]):
-            return False
-    except (ArithmeticError,KeyError,ValueError,TypeError,IndexError):
+        decode_trial_ack(response,bundle)
+        return True
+    except AckHold:
         return False
-    return True
