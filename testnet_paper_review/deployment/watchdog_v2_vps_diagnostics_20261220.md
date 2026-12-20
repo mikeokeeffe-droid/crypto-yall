@@ -28,3 +28,23 @@ service launch, cgroup cleanup, complete kernel port restrictions, checkpoint
 and signer/sender isolation, independently authenticated host/operator
 approval and actual V2-only missed-heartbeat notification. Legacy incident
 and alarm remain unresolved and untouched. No trading authority.
+
+## Later observations (12:10–12:14)
+
+- systemd-resolved active; fixed AF_UNIX diagnostic inside a network-denied
+  service returned network-provenance public IPv4 addresses for both names.
+  The diagnostic verified expected peer UID and exited successfully. This was
+  not execution of the complete reviewed resolver parser.
+- Three disposable cleanup probes (normal completion, failure, timeout) each
+  reported not-found/inactive/dead, no job, MainPID=0, ControlPID=0, empty
+  ControlGroup, and removed cgroup. Actual production partial-spawn and
+  descendant cleanup remain to be verified.
+- Root V2 supervisor checkpoint directory/file/lock were missing. Unit file
+  inventory showed the original read-only watchdog and daily SOL signal
+  timers enabled/active, daily order-plan timer disabled, no sender unit
+  listed. This is not exhaustive proof of sender exclusivity.
+- V2 directory owned by testadmin at mode 0700, empty; the expected V2
+  ledger does not exist. No state created, reset or removed by these checks.
+
+The observed first-start status motivates a protected two-phase genesis
+procedure. The original incident remains unresolved and monitored.

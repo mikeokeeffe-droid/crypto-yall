@@ -25,7 +25,7 @@ REVIEW_HOLD = True
 ROLES = ("observer", "broker", "heartbeat")
 PREFIX = "crypto-yall-v2-"
 CGROUP = Path("/sys/fs/cgroup")
-UNIT_RE = re.compile(PREFIX+r"(observer|broker|heartbeat)-([0-9a-f]{24})\.service")
+UNIT_RE = re.compile(PREFIX+r"(observer|broker|heartbeat|legacy-snapshot)-([0-9a-f]{24})\.service")
 COMMON = (
     "Slice=system.slice", "WorkingDirectory="+ipc.DEPLOYMENT,
     "ProtectSystem=strict", "ProtectHome=tmpfs", "NoNewPrivileges=yes",
@@ -61,6 +61,8 @@ def _identity(unit):
 
 def _argv(unit, pin=None):
     role, token = _identity(unit)
+    if role not in ROLES:
+        raise ServiceHold("HOLD: not a runtime worker role")
     props = list(COMMON)
     hidden = list(HIDDEN)
     if role == "observer":
