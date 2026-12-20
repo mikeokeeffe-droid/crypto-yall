@@ -9,6 +9,11 @@ Unknown, partial, stale, mismatched or missing evidence always raises HOLD.
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
+import hashlib
+
+from testnet_paper_review.supervised_trial_ack_review import (
+    decode_trial_ack, resolve_live_child, AckHold
+)
 
 from testnet_paper_review.offline_daily_bracket_plan import (
     OfflineBracketPlan, BracketHold
@@ -75,7 +80,7 @@ def _matching_oid_records(records, label):
 def assess_observed_bracket(*, plan, account, network, response,
                             positions, open_orders, frontend_open_orders,
                             observation_started_s, observation_finished_s,
-                            now_s):
+                            now_s, bundle=None, child_statuses=None):
     """Compare exchange-shaped ACK, position and both independent order views.
 
     An apparently passing observation is only evidence for a human/security
@@ -103,9 +108,34 @@ def assess_observed_bracket(*, plan, account, network, response,
     if type(statuses) is not list or len(statuses) != 3:
         raise BracketHold("HOLD: grouped ACK does not confirm 3 orders")
     entry_ack, take_ack, stop_ack = statuses
-    entry_oid = _oid(entry_ack, "filled")
-    tp_oid = _oid(take_ack, "resting")
-    sl_oid = _oid(stop_ack, "resting")
+    if bundle is None:
+        # Legacy offline fixtures / six-read watchdog: a waitingForTrigger
+        # response without the independent client-ID reads is always HOLD.
+        if child_statuses is not None:
+            raise BracketHold("HOLD: status records have no prepared client order bundle")
+        entry_oid = _oid(entry_ack, "filled")
+        tp_oid = _oid(take_ack, "resting")
+        sl_oid = _oid(stop_ack, "resting")
+    else:
+        # Bind every client ID to the durable, originally approved Daily plan.
+        # This is read-only validation; it neither signs nor mutates evidence.
+        from testnet_paper_review.one_shot_protection_evidence import _validate_pair, EvidenceHold
+        try:
+            _validate_pair(plan,bundle)
+            if type(bundle.plan_hash) is not str or not re.fullmatch(r"[a-f0-9]{64}",bundle.plan_hash):
+                raise BracketHold("HOLD: invalid prepared plan hash")
+            for role,order in zip(("entry","take_profit","stop_loss"),bundle.orders,strict=True):
+                expected_cloid="0x"+hashlib.sha256(f"{bundle.plan_hash}:{role}".encode("ascii")).hexdigest()[:32]
+                if order["cloid"]!=expected_cloid:
+                    raise BracketHold("HOLD: changed Daily client order ID")
+            ack=decode_trial_ack(response,bundle)
+            if type(child_statuses) is not tuple or len(child_statuses)!=2:
+                raise BracketHold("HOLD: independent client order status records missing")
+            entry_oid=ack.entry_oid
+            tp_oid,sl_oid=(resolve_live_child(order,hint,record) for order,hint,record in
+                zip(bundle.orders[1:],ack.child_ack_oids,child_statuses,strict=True))
+        except (AckHold,EvidenceHold,TypeError,KeyError,AttributeError) as exc:
+            raise BracketHold("HOLD: exact client-ID protection not verified") from exc
     if len({entry_oid, tp_oid, sl_oid}) != 3:
         raise BracketHold("HOLD: duplicated exchange order ID")
     expected_size = _decimal(plan.orders[0]["sz"], "planned entry size")
@@ -133,7 +163,10 @@ def assess_observed_bracket(*, plan, account, network, response,
     if type(leverage) is not dict or leverage.get("type") != "isolated" \
             or type(leverage.get("value")) is not int or leverage["value"] != 1:
         raise BracketHold("HOLD: position is not independently verified 1x isolated")
-    _decimal(p.get("entryPx"), "exchange entry price")
+    position_entry = _decimal(p.get("entryPx"), "exchange entry price")
+    if bundle is not None and (position_entry != _decimal(fill_info.get("avgPx"), "acknowledged average fill")
+            or position_entry > _decimal(plan.orders[0]["limit_px"], "approved entry limit")):
+        raise BracketHold("HOLD: position entry price differs from full entry ACK")
     basic = _matching_oid_records(open_orders, "basic openOrders")
     rich = _matching_oid_records(frontend_open_orders, "frontendOpenOrders")
     if set(basic) != {tp_oid, sl_oid} or set(rich) != {tp_oid, sl_oid}:
@@ -158,6 +191,14 @@ def assess_observed_bracket(*, plan, account, network, response,
         if _decimal(b.get("triggerPx"), "observed trigger") != _decimal(
                 trigger_px, "expected trigger"):
             raise BracketHold("HOLD: stop or take-profit trigger mismatch")
+        if bundle is not None:
+            limit = _decimal(expected["limit_px"], "approved protective limit")
+            if _decimal(a.get("limitPx"), "basic protective limit") != limit or _decimal(
+                    b.get("limitPx"), "frontend protective limit") != limit:
+                raise BracketHold("HOLD: child executable limit mismatches approved order")
+            source=bundle.orders[1] if oid==tp_oid else bundle.orders[2]
+            if any(row.get("cloid") is not None and row["cloid"]!=source["cloid"] for row in (a,b)):
+                raise BracketHold("HOLD: account-wide client ID differs from resolved order")
         if b.get("origSz") is not None and _decimal(
                 b["origSz"], "original protective size") != expected_size:
             raise BracketHold("HOLD: original protective size mismatch")

@@ -99,7 +99,7 @@ def check_restart_recovery(*, journal_factory=SingleHostOneShotJournal,
                 or recorded.bundle.code_sha!=claim[2]):
             raise RecoveryHold("HOLD: stored ACK and durable journal disagree")
         observed=public_review(
-            plan=recorded.plan,response=recorded.response
+            plan=recorded.plan,response=recorded.response,bundle=recorded.bundle
         )
         if (type(observed) is not PostAckPublicReceipt
                 or observed.account.lower()!=TESTNET_ACCOUNT.lower()

@@ -78,6 +78,21 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((x.entry_oid,x.take_profit_oid,x.stop_loss_oid),(101,102,103))
         self.assertIn("STILL_HOLD",x.status)
 
+    def test_restart_passes_prepared_bundle_and_raw_literal_ack(self):
+        raw=specimen()[2]
+        raw["response"]["data"]["statuses"][1:]=["waitingForTrigger","waitingForTrigger"]
+        stored=replace(self.stored,response=raw)
+        from unittest.mock import Mock
+        public=Mock(return_value=self.receipt)
+        state={"frozen":True,"claim":self.claim}
+        result=recovery.check_restart_recovery(
+            journal_factory=lambda _,*,read_only:EntryJournal(state,read_only=read_only),
+            evidence_factory=lambda:Evidence(stored),public_review=public,
+            entry_locked=True,rescue_locked=True)
+        public.assert_called_once_with(plan=self.plan,response=raw,bundle=self.bundle)
+        self.assertTrue(result.bracket_observed)
+        self.assertFalse(result.may_send)
+
     def test_no_attempt_with_no_witness_is_only_empty_state(self):
         x=self.evaluate(state={"frozen":False,"claim":None})
         self.assertEqual(x.stage,"NO_ENTRY_ATTEMPT")

@@ -57,11 +57,16 @@ class TestDisabledSender(unittest.TestCase):
         bundle,approval,now_s=sample()
         size=bundle.orders[0]["sz"]
         response={"status":"ok","response":{"data":{"statuses":[
-            {"filled":{"oid":101,"totalSz":size}},
+            {"filled":{"oid":101,"totalSz":size,"avgPx":bundle.orders[0]["limit_px"]}},
             {"resting":{"oid":102}},
             {"resting":{"oid":103}}
         ]}}}
         self.assertTrue(acknowledge_exact_protected_order(response=response,bundle=bundle))
+        actual_shape=__import__("copy").deepcopy(response)
+        actual_shape["response"]["data"]["statuses"][1:]=["waitingForTrigger","waitingForTrigger"]
+        self.assertTrue(acknowledge_exact_protected_order(response=actual_shape,bundle=bundle))
+        actual_shape["response"]["data"]["statuses"][0]["filled"].pop("avgPx")
+        self.assertFalse(acknowledge_exact_protected_order(response=actual_shape,bundle=bundle))
         from copy import deepcopy
         variants=[]
         for change in ("partial","missing_stop","duplicate_oid","missing_tp","error",

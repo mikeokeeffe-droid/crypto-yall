@@ -43,7 +43,7 @@ class FakeExchange:
             return {"status":"err","response":"fake rejection"}
         size=self.bundle.orders[0]["sz"]
         statuses=[
-            {"filled":{"oid":101,"totalSz":size}},
+            {"filled":{"oid":101,"totalSz":size,"avgPx":self.bundle.orders[0]["limit_px"]}},
             {"resting":{"oid":102}},
             {"resting":{"oid":103}},
         ]

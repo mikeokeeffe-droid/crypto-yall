@@ -23,7 +23,7 @@ def fixture():
 
 def response(bundle):
     return {"status":"ok","response":{"data":{"statuses":[
-        {"filled":{"oid":101,"totalSz":bundle.orders[0]["sz"]}},
+        {"filled":{"oid":101,"totalSz":bundle.orders[0]["sz"],"avgPx":bundle.orders[0]["limit_px"]}},
         {"resting":{"oid":102}},
         {"resting":{"oid":103}}
     ]}}}
@@ -59,6 +59,20 @@ class WriteOnceEvidenceTests(unittest.TestCase):
         with self.assertRaises(evidence.EvidenceHold):
             witness.write_exact_ack(bundle=bundle,response=response(bundle))
         self.assertEqual(len(list(self.root.iterdir())),2)
+
+    def test_actual_literal_child_ack_persisted_without_fabricated_ids(self):
+        plan,bundle=fixture()
+        w=evidence.WriteOnceProtectionEvidence()
+        w.prepare_before_order(plan=plan,bundle=bundle)
+        ack=response(bundle)
+        ack["response"]["data"]["statuses"][1:]=["waitingForTrigger","waitingForTrigger"]
+        self.assertEqual(w.write_exact_ack(bundle=bundle,response=ack),"ACK_DURABLE_NOT_PROOF_OF_LIVE_STOPS")
+        saved=w.read_restart_state()
+        self.assertEqual(saved.response,ack)
+        self.assertTrue(saved.ack_present)
+        self.assertFalse(saved.may_trade)
+        with self.assertRaises(evidence.EvidenceHold):
+            w.write_exact_ack(bundle=bundle,response=ack)
 
     def test_unknown_or_partial_ack_never_writes_ack_file(self):
         plan,bundle=fixture()
