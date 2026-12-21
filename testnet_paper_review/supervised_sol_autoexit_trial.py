@@ -1,6 +1,6 @@
 """One distinct, manually supervised VIRTUAL SOL Testnet exit trial.
 
-Held review candidate: never an automated strategy or watchdog release.
+Separate operator-approved one-shot: never an automated strategy or watchdog release.
 The first consumed trial and original senders/journals remain untouched.
 One fresh, expiring, explicitly approved bracket; no retry or automatic
 close/cancel. Observe only, with bounded reads, then independently reconcile
@@ -30,7 +30,8 @@ from testnet_paper_review import watchdog_v2_service_launcher_review as v2_launc
 
 # Distinct one-shot claim. Never delete or recreate either consumed directory.
 TRIAL_DIR = Path("/home/testadmin/crypto-yall-supervised-autoexit-trial-20261221")
-REVIEW_HOLD = True
+# Explicit supervised virtual-funds release; exact interactive approval remains mandatory.
+REVIEW_HOLD = False
 POLL_SECONDS = 10
 READ_BUDGET = 18
 TERMINAL_BUDGET = 30
@@ -224,7 +225,7 @@ def _review_this():
 
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description="Held one-shot virtual SOL Testnet automatic-exit trial")
+    parser=argparse.ArgumentParser(description="Supervised one-shot virtual SOL Testnet automatic-exit trial")
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--preview",action="store_true")
     modes.add_argument("--supervised-execute",action="store_true")
