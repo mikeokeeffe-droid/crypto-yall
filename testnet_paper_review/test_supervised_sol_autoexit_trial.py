@@ -99,9 +99,9 @@ class AutoExitTrialTests(unittest.TestCase):
         r=a.monitor(self.attempt,self.response,now=lambda:end-5+state["elapsed"],
                     mono=lambda:state["elapsed"],sleep=sleep,budget=nullcontext,report=Mock(),
                     observe=observation,terminal=Mock(side_effect=AssertionError("not flat")))
-        self.assertEqual(r,a.MonitorResult("SUPERVISION_DEADLINE_MANUAL_TESTNET_INSPECTION_REQUIRED",1))
-        self.assertEqual(state["elapsed"],5)
-        observation.assert_called_once()
+        self.assertEqual(r,a.MonitorResult("SUPERVISION_DEADLINE_MANUAL_TESTNET_INSPECTION_REQUIRED",0))
+        self.assertEqual(state["elapsed"],0)
+        observation.assert_not_called()
 
     def test_wall_clock_rollback_holds(self):
         with self.assertRaises(a.AutoExitHold):
@@ -118,12 +118,12 @@ class AutoExitTrialTests(unittest.TestCase):
                 patch.object(trial,"load_local_agent") as key, patch.object(trial,"_submit") as submit:
             self.assertEqual(a.main(["--supervised-execute"]),2)
             prior.assert_not_called();key.assert_not_called();submit.assert_not_called()
-        self.assertIs(a.REVIEW_HOLD,False)
+        self.assertIs(a.REVIEW_HOLD,True)
         self.assertTrue(trial.REVIEW_HOLD and trial.old_entry.ACTIVATION_HOLD and trial.old_rescue.ACTIVATION_HOLD and a.v2_launcher.REVIEW_HOLD)
         self.assertNotEqual(a.TRIAL_DIR,trial.TRIAL_DIR)
 
     def test_released_entrypoint_still_requires_interactive_terminal(self):
-        with patch.object(a.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
+        with patch.object(a,"REVIEW_HOLD",False),patch.object(a.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
                 patch.object(a.os,"getuid",return_value=1000),patch.object(a.sys.stdin,"isatty",return_value=False), \
                 patch.object(a,"_prior_verified") as prior,patch.object(trial,"load_local_agent") as key, \
                 patch.object(trial,"_submit") as submit:

@@ -30,8 +30,8 @@ from testnet_paper_review import watchdog_v2_service_launcher_review as v2_launc
 
 # Distinct one-shot claim. Never delete or recreate either consumed directory.
 TRIAL_DIR = Path("/home/testadmin/crypto-yall-supervised-autoexit-trial-20261221")
-# Explicit supervised virtual-funds release; exact interactive approval remains mandatory.
-REVIEW_HOLD = False
+# Second attempt consumed; restore the review hold in this new candidate.
+REVIEW_HOLD = True
 POLL_SECONDS = 10
 READ_BUDGET = 18
 TERMINAL_BUDGET = 30
@@ -60,7 +60,7 @@ def _bounded(seconds):
         signal.signal(signal.SIGALRM, prior)
 
 
-def _other_senders_held():
+def _original_senders_held():
     if (trial.REVIEW_HOLD is not True or v2_launcher.REVIEW_HOLD is not True
             or trial.old_entry.ACTIVATION_HOLD is not True
             or trial.old_rescue.ACTIVATION_HOLD is not True):
@@ -73,6 +73,10 @@ def _other_senders_held():
             raise AutoExitHold("HOLD: original emergency journal not empty")
     if any(os.path.lexists(Path(trial.ROOT)/name) for name in (trial.PREPARED,trial.ACK)):
         raise AutoExitHold("HOLD: original Daily order evidence exists")
+
+
+def _other_senders_held():
+    _original_senders_held()
     if os.path.lexists(TRIAL_DIR):
         raise AutoExitHold("HOLD: separate automatic-exit attempt already consumed")
 
@@ -189,7 +193,12 @@ def monitor(attempt,response,*,now=time.time,mono=time.monotonic,sleep=time.slee
             raise AutoExitHold("HOLD: supervision clock moved backwards")
         return min((window_end-current)/1000,mono_end-mono())
     while remaining()>0:
-        with budget(min(READ_BUDGET,remaining())):
+        # Do not start a deadline-truncated read which cannot complete.
+        # The operator must inspect even if the last read showed protection.
+        left=remaining()
+        if left<READ_BUDGET:
+            break
+        with budget(READ_BUDGET):
             state = observe(bundle,response)
         if remaining()<=0:
             break

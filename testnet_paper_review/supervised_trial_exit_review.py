@@ -33,6 +33,8 @@ MAX_RECORD_BYTES = 65536
 MAX_FILL_BYTES = 512 * 1024
 MAX_FILLS = 2000
 WINDOW_MS = 30 * 60 * 1000
+CLEANUP_WINDOW_MS = 90 * 60 * 1000
+CLEANUP_RESULT = "POST_TRIAL_OTHER_CLOSING_ORDER_VERIFIED_NOT_AUTOMATIC_EXIT"
 TTL = 60
 SIBLING_TERMINAL = frozenset(("siblingFilledCanceled", "reduceOnlyCanceled"))
 EXECUTED = frozenset(("triggered", "filled"))
@@ -156,11 +158,17 @@ def _flat(snapshot):
         raise ExitHold("HOLD: account-wide flatness not established")
 
 
-def reconcile(attempt, response, children, fills, before, after, *, end_ms):
+def _window(cleanup_only):
+    if type(cleanup_only) is not bool:
+        raise ExitHold("HOLD: invalid evidence mode")
+    return CLEANUP_WINDOW_MS if cleanup_only else WINDOW_MS
+
+
+def reconcile(attempt, response, children, fills, before, after, *, end_ms, cleanup_only=False):
     """Only prove closure by an exact child OID, never infer from price/trigger."""
     try:
         bundle, start = _prepared(attempt)
-        if type(end_ms) is not int or not start < end_ms <= start + WINDOW_MS:
+        if type(end_ms) is not int or not start < end_ms <= start + _window(cleanup_only):
             raise ExitHold("HOLD: invalid bounded fill window")
         ack = decode_trial_ack(response, bundle)
         qty = _decimal(bundle.orders[0]["sz"])
@@ -216,20 +224,22 @@ def reconcile(attempt, response, children, fills, before, after, *, end_ms):
         for i, (child, state, placed) in enumerate(records):
             if oid != child:
                 continue
+            if cleanup_only:
+                raise ExitHold("HOLD: cleanup-only mode cannot verify automatic exit")
             if (state not in EXECUTED or records[1-i][1] not in SIBLING_TERMINAL
                     or any(x[0] < placed or x[3] < _decimal(bundle.orders[i+1]["limit_px"]) for x in exits)):
                 raise ExitHold("HOLD: triggered child, sibling or execution not proven")
             return ExitReview("TAKE_PROFIT_FILL_VERIFIED" if i==0 else "STOP_LOSS_FILL_VERIFIED", str(qty))
         if all(r[1]=="reduceOnlyCanceled" for r in records):
-            return ExitReview("OTHER_CLOSING_ORDER_VERIFIED_NOT_AUTOMATIC_EXIT", str(qty))
+            return ExitReview(CLEANUP_RESULT if cleanup_only else "OTHER_CLOSING_ORDER_VERIFIED_NOT_AUTOMATIC_EXIT", str(qty))
         raise ExitHold("HOLD: exit identity cannot be linked to approved children")
     except (AckHold, ReadOnlyError, KeyError, TypeError, ValueError, AttributeError, ArithmeticError, IndexError) as exc:
         raise ExitHold("HOLD: malformed exit review evidence") from exc
 
 
-def fetch_fills(start, end):
+def fetch_fills(start, end, *, cleanup_only=False):
     """One bounded unaggregated userFillsByTime query. Fixed Testnet /info."""
-    if type(start) is not int or type(end) is not int or not 0 < start < end <= start+WINDOW_MS:
+    if type(start) is not int or type(end) is not int or not 0 < start < end <= start+_window(cleanup_only):
         raise ExitHold("HOLD: invalid fill query time range")
     conn = http.client.HTTPSConnection(HOST, 443, timeout=8, context=ssl.create_default_context())
     try:
@@ -275,9 +285,9 @@ def read_prior_trial():
         os.close(fd)
 
 
-def review_once(attempt, response, *, now_ms, clock=time.monotonic):
+def review_once(attempt, response, *, now_ms, clock=time.monotonic, cleanup_only=False):
     bundle, start = _prepared(attempt)
-    end = min(now_ms, start+WINDOW_MS)
+    end = min(now_ms, start+_window(cleanup_only))
     if not start < end:
         raise ExitHold("HOLD: trial time window unavailable")
     began = clock()
@@ -287,12 +297,12 @@ def review_once(attempt, response, *, now_ms, clock=time.monotonic):
     before = snapshot()
     _flat(before)
     children = tuple(fetch_order_status(source["cloid"]) for source in bundle.orders[1:])
-    fills = fetch_fills(start, end)
+    fills = fetch_fills(start, end, cleanup_only=True) if cleanup_only else fetch_fills(start, end)
     after = snapshot()
     elapsed = clock()-began
     if not 0 <= elapsed <= 30:
         raise ExitHold("HOLD: stale comparison across public snapshots")
-    return reconcile(attempt, response, children, fills, before, after, end_ms=end)
+    return reconcile(attempt, response, children, fills, before, after, end_ms=end, cleanup_only=cleanup_only)
 
 
 def main(argv=None):
