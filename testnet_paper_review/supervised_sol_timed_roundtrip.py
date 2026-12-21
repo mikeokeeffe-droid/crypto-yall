@@ -1,4 +1,4 @@
-"""One held, supervised virtual SOL Testnet timed round trip.
+"""One separately reviewed supervised virtual SOL Testnet timed round trip.
 
 One exact approval covers a bracket entry and ONE conditional reduce-only IOC
 close at least 60 seconds after receiving the entry ACK. No automatic retries,
@@ -26,7 +26,8 @@ from testnet_paper_review import supervised_sol_near_exit_operator_trial as near
 from testnet_paper_review import supervised_trial_exit_review as exits
 from testnet_paper_review import supervised_trial_ack_review as ack
 
-REVIEW_HOLD = True
+# This separate virtual round-trip fixture alone is released for interactive approval.
+REVIEW_HOLD = False
 TRIAL_DIR = Path("/home/testadmin/crypto-yall-supervised-timed-roundtrip-20261221")
 DELAY_SECONDS = 60
 CLOSE_LATEST_SECONDS = 105
