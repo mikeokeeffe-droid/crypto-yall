@@ -120,6 +120,40 @@ class ExitReviewTests(unittest.TestCase):
         with self.assertRaises(review.ExitHold):self.check(c,f,attempt=attempt)
         with self.assertRaises(review.ExitHold):self.check(c,f,end=self.start+review.WINDOW_MS+1)
 
+    def test_late_manual_cleanup_is_not_automatic_exit(self):
+        c,f=self.fixtures("other")
+        late=self.start+review.WINDOW_MS+60000
+        f[1]["time"]=late
+        for child in c:child["order"]["statusTimestamp"]=late
+        end=late+1000
+        with self.assertRaises(review.ExitHold):self.check(c,f,end=end)
+        r=review.reconcile(self.attempt,self.response,c,f,self.flat,self.flat,
+                           end_ms=end,cleanup_only=True)
+        self.assertEqual(r.result,review.CLEANUP_RESULT)
+        self.assertEqual(r.exit_quantity,"0.33")
+        self.assertFalse(r.may_trade or r.may_close)
+        with self.assertRaises(review.ExitHold):
+            review.reconcile(self.attempt,self.response,c,f,self.flat,self.flat,
+                             end_ms=self.start+review.CLEANUP_WINDOW_MS+1,cleanup_only=True)
+
+    def test_cleanup_mode_cannot_classify_protective_fill(self):
+        for kind in ("tp","sl"):
+            c,f=self.fixtures(kind)
+            with self.assertRaises(review.ExitHold):
+                review.reconcile(self.attempt,self.response,c,f,self.flat,self.flat,
+                                 end_ms=self.end,cleanup_only=True)
+
+    def test_cleanup_transport_is_still_bounded_read_only(self):
+        c,f=self.fixtures("other")
+        end=self.start+review.CLEANUP_WINDOW_MS
+        with patch.object(review,"fetch_public_info",side_effect=[*self.flat,*self.flat]), \
+             patch.object(review,"fetch_order_status",side_effect=c), \
+             patch.object(review,"fetch_fills",return_value=f) as fills:
+            r=review.review_once(self.attempt,self.response,now_ms=end+1000,
+                                 clock=Mock(side_effect=[0,5]),cleanup_only=True)
+            self.assertEqual(r.result,review.CLEANUP_RESULT)
+            fills.assert_called_once_with(self.start,end,cleanup_only=True)
+
     def test_bounded_fixed_public_fills_query(self):
         conn=Mock(); conn.getresponse.return_value.status=200
         c,f=self.fixtures();conn.getresponse.return_value.read.return_value=json.dumps(f).encode()
