@@ -1,0 +1,26 @@
+[Unit]
+Description=Read-only Daily SOL completed-candle Testnet review
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/testnet_daily_roundtrip_review
+ExecStart=/opt/crypto-yall/daily_signal_venv/bin/python -B -m testnet_paper_review.testnet_daily_roundtrip_review --scheduled-review
+StateDirectory=crypto-yall-daily-roundtrip-review
+StateDirectoryMode=0700
+CacheDirectory=crypto-yall-daily-roundtrip-review
+CacheDirectoryMode=0700
+Environment=XDG_CACHE_HOME=/var/cache/crypto-yall-daily-roundtrip-review
+Environment=TZ=UTC
+UMask=0077
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/testadmin/crypto-yall-supervised-timed-roundtrip-20261221
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RuntimeMaxSec=720s
+TimeoutStartSec=720s

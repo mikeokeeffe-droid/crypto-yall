@@ -26,8 +26,8 @@ from testnet_paper_review import supervised_sol_near_exit_operator_trial as near
 from testnet_paper_review import supervised_trial_exit_review as exits
 from testnet_paper_review import supervised_trial_ack_review as ack
 
-# This separate virtual round-trip fixture alone is released for interactive approval.
-REVIEW_HOLD = False
+# The 21 December timed fixture succeeded and is permanently consumed.
+REVIEW_HOLD = True
 TRIAL_DIR = Path("/home/testadmin/crypto-yall-supervised-timed-roundtrip-20261221")
 DELAY_SECONDS = 60
 CLOSE_LATEST_SECONDS = 105
