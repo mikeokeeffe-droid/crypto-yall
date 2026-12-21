@@ -96,7 +96,7 @@ class RoundTripTests(unittest.TestCase):
         with self.assertRaises(trial.TrialHold):self._reconcile(close_response=close)
 
     def test_held_direct_entry_and_close_cannot_send(self):
-        self.assertIs(timed.REVIEW_HOLD,False)
+        self.assertIs(timed.REVIEW_HOLD,True)
         self.assertTrue(timed.near_operator.REVIEW_HOLD and timed.near.REVIEW_HOLD
                         and timed.automatic.REVIEW_HOLD and trial.REVIEW_HOLD
                         and trial.old_entry.ACTIVATION_HOLD and trial.old_rescue.ACTIVATION_HOLD)
@@ -124,6 +124,7 @@ class RoundTripTests(unittest.TestCase):
             sdk=ModuleType("hyperliquid.utils.signing");sdk.sign_l1_action=Mock(return_value={})
             stack.enter_context(patch.dict(sys.modules,{"hyperliquid.utils.signing":sdk}))
             stack.enter_context(patch.object(timed,"TRIAL_DIR",target))
+            stack.enter_context(patch.object(timed,"REVIEW_HOLD",False))
             stack.enter_context(patch.object(timed.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=uid)))
             stack.enter_context(patch.object(timed.sys.stdin,"isatty",return_value=True))
             stack.enter_context(patch.object(timed.sys.stdout,"isatty",return_value=True))
