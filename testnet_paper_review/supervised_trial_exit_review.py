@@ -165,10 +165,31 @@ def _window(cleanup_only):
 
 
 def reconcile(attempt, response, children, fills, before, after, *, end_ms, cleanup_only=False):
+    """Keep the original short supervised evidence window unchanged."""
+    return _reconcile_window(attempt,response,children,fills,before,after,end_ms=end_ms,
+                             cleanup_only=cleanup_only,window_ms=_window(cleanup_only))
+
+
+def reconcile_daily_protective(attempt,response,children,fills,before,after,*,end_ms):
+    """Separate *inert* seven-day Daily evidence fixture proof.
+
+    Callers must supply complete, independently read, unaggregated fills for
+    the whole interval. No request/pagination adapter, permission, timer or
+    forced exit rule is added. A manual/other order is not acceptable.
+    The existing supervised reader and limits are unchanged.
+    """
+    result=_reconcile_window(attempt,response,children,fills,before,after,end_ms=end_ms,
+                             cleanup_only=False,window_ms=7*24*60*60*1000)
+    if result.result not in ("TAKE_PROFIT_FILL_VERIFIED","STOP_LOSS_FILL_VERIFIED"):
+        raise ExitHold("HOLD: Daily protective exit not independently established")
+    return result
+
+
+def _reconcile_window(attempt, response, children, fills, before, after, *, end_ms, cleanup_only,window_ms):
     """Only prove closure by an exact child OID, never infer from price/trigger."""
     try:
         bundle, start = _prepared(attempt)
-        if type(end_ms) is not int or not start < end_ms <= start + _window(cleanup_only):
+        if type(end_ms) is not int or not start < end_ms <= start + window_ms:
             raise ExitHold("HOLD: invalid bounded fill window")
         ack = decode_trial_ack(response, bundle)
         qty = _decimal(bundle.orders[0]["sz"])
