@@ -44,7 +44,7 @@ suite=loader.discover("testnet_paper_review",pattern="test_daily_sol_*review.py"
 for name in "test_daily_sol_monitor_release test_testnet_daily_roundtrip_review test_supervised_sol_testnet_trial test_supervised_trial_ack_review test_supervised_trial_exit_review test_supervised_sol_autoexit_trial test_supervised_sol_timed_roundtrip".split():
     suite.addTests(loader.loadTestsFromName("testnet_paper_review."+name))
 r=unittest.TextTestRunner().run(suite)
-assert r.wasSuccessful() and not r.skipped and r.testsRun==118
+assert r.wasSuccessful() and not r.skipped and r.testsRun==120
 '
 # Flat public read, no signer or persistent execution writes.
 sudo systemd-run --wait --pipe --collect "${sandbox[@]}" -p RuntimeMaxSec=45s \

@@ -3,6 +3,10 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import stat
+import struct
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 from testnet_paper_review.deployment import daily_sol_monitor_bootstrap as b
@@ -33,6 +37,27 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):b.measure(root,owner=os.getuid())
             p.unlink();p.symlink_to(root/"testnet_paper_review"/"example.py")
             with self.assertRaises(ValueError):b.measure(root,owner=os.getuid())
+
+    def test_exact_systemd_acl(self):
+        uid=1000
+        s=SimpleNamespace(st_mode=stat.S_IFREG|0o440,st_uid=0,st_gid=0,st_nlink=1,st_size=584)
+        acl=[(1,4,0xffffffff),(2,4,uid),(4,0,0xffffffff),(16,4,0xffffffff),(32,0,0xffffffff)]
+        raw=struct.pack("<I",2)+b"".join(struct.pack("<HHI",*entry) for entry in acl)
+        with patch.object(b.os,"fstatvfs",return_value=SimpleNamespace(f_flag=os.ST_RDONLY)),patch.object(b.os,"getxattr",return_value=raw):
+            b._credential_access(3,s,uid)
+        for edited in ([*acl[:2],(4,4,0xffffffff),*acl[3:]],
+                       [acl[0],(2,4,1001),*acl[2:]],
+                       [*acl,(2,4,1001)]):
+            invalid=struct.pack("<I",2)+b"".join(struct.pack("<HHI",*entry) for entry in edited)
+            with patch.object(b.os,"fstatvfs",return_value=SimpleNamespace(f_flag=os.ST_RDONLY)),patch.object(b.os,"getxattr",return_value=invalid):
+                with self.assertRaises(ValueError):b._credential_access(3,s,uid)
+
+    def test_readonly_mount_required(self):
+        s=SimpleNamespace(st_mode=stat.S_IFREG|0o400,st_uid=1000,st_gid=1000,st_nlink=1,st_size=584)
+        with patch.object(b.os,"fstatvfs",return_value=SimpleNamespace(f_flag=0)):
+            with self.assertRaises(ValueError):b._credential_access(3,s,1000)
+        with patch.object(b.os,"fstatvfs",return_value=SimpleNamespace(f_flag=os.ST_RDONLY)):
+            b._credential_access(3,s,1000)
 
     def test_assignment_requires_distinct_bound_check_and_state(self):
         url="https://hc-ping.com/11111111-2222-3333-4444-555555555555"
