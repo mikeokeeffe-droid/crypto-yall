@@ -11,6 +11,7 @@ from pathlib import Path
 import pwd
 import re
 import stat
+import struct
 import sys
 import time
 
@@ -56,6 +57,32 @@ def measure(root,*,owner=0):
     return hashlib.sha256("".join(digest+"  ./"+name+"\n" for name,digest in sorted(rows)).encode("ascii")).hexdigest()
 
 
+def _credential_access(fd,s,uid):
+    """Allow systemd's direct owner mode or exact Linux POSIX user ACL.
+
+    The group bits of mode 0440 are the ACL mask, not a group grant.
+    Require a read-only credential mount, and verify all ACL entries rather
+    than relaxing group permissions on the original secret file.
+    """
+    if (not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or not 0<s.st_size<=4096
+            or not os.fstatvfs(fd).f_flag&os.ST_RDONLY):
+        raise ValueError("unsafe credential")
+    mode=stat.S_IMODE(s.st_mode)
+    if mode==0o400 and s.st_uid in (0,uid):
+        return
+    if mode!=0o440 or s.st_uid!=0 or s.st_gid!=0:
+        raise ValueError("unsafe credential mode")
+    raw=os.getxattr(fd,"system.posix_acl_access")
+    # Linux POSIX ACL xattr v2: header + exactly five 8-byte entries.
+    if len(raw)!=44 or struct.unpack_from("<I",raw)[0]!=2:
+        raise ValueError("unsafe credential ACL")
+    entries=[struct.unpack_from("<HHI",raw,offset) for offset in range(4,len(raw),8)]
+    expected=[(1,4,0xffffffff),(2,4,uid),(4,0,0xffffffff),
+              (16,4,0xffffffff),(32,0,0xffffffff)]
+    if entries!=expected:
+        raise ValueError("unsafe credential ACL")
+
+
 def credential(name):
     if name not in ("assignment.json","check-url") or os.environ.get("CREDENTIALS_DIRECTORY")!=str(CREDENTIALS):
         raise ValueError("wrong credential mount")
@@ -64,8 +91,7 @@ def credential(name):
         f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
         with os.fdopen(f,"rb") as stream:
             s=os.fstat(stream.fileno())
-            if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.getuid()) or s.st_mode&0o077 or s.st_nlink!=1 or not 0<s.st_size<=4096:
-                raise ValueError("unsafe credential")
+            _credential_access(stream.fileno(),s,os.getuid())
             raw=stream.read(4097)
             if len(raw)!=s.st_size:raise ValueError("credential changed")
         return raw.decode("ascii").strip()
