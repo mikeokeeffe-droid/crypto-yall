@@ -1,0 +1,27 @@
+# Monitor-only release. No key, order transport, trade or recovery authority.
+[Unit]
+Description=Daily SOL virtual Testnet independent monitoring
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/daily_execution_monitor_release
+ExecStart=/usr/bin/python3 -I -B /opt/crypto-yall/daily_execution_monitor_release/testnet_paper_review/deployment/daily_sol_monitor_bootstrap.py
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+BindReadOnlyPaths=/var/lib/crypto-yall-daily-execution
+ReadWritePaths=/var/lib/crypto-yall-daily-execution-monitor
+LoadCredential=check-url:/etc/crypto-yall/daily-execution-monitor/check.url
+LoadCredential=assignment.json:/etc/crypto-yall/daily-execution-monitor/assignment.json
+InaccessiblePaths=-/etc/testnet-watchdog-heartbeat.url -/etc/testnet-watchdog-v2-heartbeat.url
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+TimeoutStartSec=50s
+Restart=no
