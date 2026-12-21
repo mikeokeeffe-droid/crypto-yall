@@ -1,0 +1,32 @@
+# Held review template. No service activation, old alarms, keys or sender.
+[Unit]
+Description=Daily virtual SOL lifecycle independent monitoring (held review)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/daily-monitor-release-not-authorized
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/daily_execution_monitor_review
+ExecStart=/usr/bin/python3 -I -B -c "import sys; sys.path.insert(0, '/opt/crypto-yall/daily_execution_monitor_review'); from testnet_paper_review.daily_sol_monitor_service_review import main; raise SystemExit(main(['--monitor-once']))"
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+BindReadOnlyPaths=/var/lib/crypto-yall-daily-execution
+ReadWritePaths=/var/lib/crypto-yall-daily-execution-monitor
+LoadCredential=check-url:/etc/crypto-yall/daily-execution-monitor/check.url
+LoadCredential=assignment.json:/etc/crypto-yall/daily-execution-monitor/assignment.json
+InaccessiblePaths=-/etc/testnet-watchdog-heartbeat.url -/etc/testnet-watchdog-v2-heartbeat.url
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+TimeoutStartSec=50s
+Restart=no
+
+# No Install section. Explicit release needs root-owned code/credential
+# provenance, external alert test and independent state identity binding.

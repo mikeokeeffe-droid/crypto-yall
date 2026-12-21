@@ -1,0 +1,28 @@
+# Held review only; DO NOT install or enable as an order sender.
+[Unit]
+Description=Daily SOL model-only coordinator check (held)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/daily-sender-release-not-authorized
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/daily_execution_coordinator_review
+ExecStart=/opt/crypto-yall/daily_signal_venv/bin/python -B -m testnet_paper_review.daily_sol_execution_service_review --review-model-only
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+CacheDirectory=crypto-yall-daily-execution-coordinator-review
+CacheDirectoryMode=0700
+Environment=XDG_CACHE_HOME=/var/cache/crypto-yall-daily-execution-coordinator-review
+Environment=TZ=UTC
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+TimeoutStartSec=720s
+
+# No key, writable execution journal, transport or scheduling authority.
+# Future real sender must be separately confined and independently released.
