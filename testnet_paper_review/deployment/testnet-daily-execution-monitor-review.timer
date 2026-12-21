@@ -1,0 +1,14 @@
+# Held review only: not installed or enabled.
+[Unit]
+Description=Daily virtual SOL independent monitor cadence (held)
+RefuseManualStart=yes
+ConditionPathExists=/dev/null/daily-monitor-release-not-authorized
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Persistent=false
+Unit=testnet-daily-execution-monitor-review.service
+
+# No Install section.
