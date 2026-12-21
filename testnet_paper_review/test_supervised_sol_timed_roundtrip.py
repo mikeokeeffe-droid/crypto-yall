@@ -1,11 +1,13 @@
 """Fake clock/SDK/network, no actual exchange or signing key."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict,replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import copy
 import importlib.metadata
+import os
+import sys
 import unittest
 from unittest.mock import Mock,patch
 
@@ -94,20 +96,75 @@ class RoundTripTests(unittest.TestCase):
         with self.assertRaises(trial.TrialHold):self._reconcile(close_response=close)
 
     def test_held_direct_entry_and_close_cannot_send(self):
-        self.assertIs(timed.REVIEW_HOLD,True)
+        self.assertIs(timed.REVIEW_HOLD,False)
+        self.assertTrue(timed.near_operator.REVIEW_HOLD and timed.near.REVIEW_HOLD
+                        and timed.automatic.REVIEW_HOLD and trial.REVIEW_HOLD
+                        and trial.old_entry.ACTIVATION_HOLD and trial.old_rescue.ACTIVATION_HOLD)
         sign=Mock();post=Mock()
-        with self.assertRaises(trial.TrialHold):
-            timed._entry_submit(plan=self.p,policy=self.policy,identity=self.identity,action=self.entry,
-                close_action=self.close,wallet=self.wallet,sign=sign,post=post,clock=lambda:101)
-        with self.assertRaises(trial.TrialHold):
-            timed._close_submit(plan=self.p,policy=self.policy,action=self.close,wallet=self.wallet,
-                                sign=sign,post=post,clock=lambda:181)
+        with patch.object(timed,"REVIEW_HOLD",True):
+            with self.assertRaises(trial.TrialHold):
+                timed._entry_submit(plan=self.p,policy=self.policy,identity=self.identity,action=self.entry,
+                    close_action=self.close,wallet=self.wallet,sign=sign,post=post,clock=lambda:101)
+            with self.assertRaises(trial.TrialHold):
+                timed._close_submit(plan=self.p,policy=self.policy,action=self.close,wallet=self.wallet,
+                                    sign=sign,post=post,clock=lambda:181)
+            with patch.object(timed.os,"getuid",return_value=1000), \
+                 patch.object(timed.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
+                 patch.object(trial,"load_local_agent") as key:
+                self.assertEqual(timed.main(["--supervised-execute"]),2)
+                key.assert_not_called()
         sign.assert_not_called();post.assert_not_called()
-        with patch.object(timed.os,"getuid",return_value=1000), \
-             patch.object(timed.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
-             patch.object(trial,"load_local_agent") as key:
+
+    def test_released_requires_interactive_exact_approval_and_fake_round_trip(self):
+        uid=os.getuid()
+        if uid==0:self.skipTest("nonroot fixture required")
+        p=self.p
+        with TemporaryDirectory() as tmp,ExitStack() as stack:
+            target=Path(tmp)/"timed"
+            sdk=ModuleType("hyperliquid.utils.signing");sdk.sign_l1_action=Mock(return_value={})
+            stack.enter_context(patch.dict(sys.modules,{"hyperliquid.utils.signing":sdk}))
+            stack.enter_context(patch.object(timed,"TRIAL_DIR",target))
+            stack.enter_context(patch.object(timed.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=uid)))
+            stack.enter_context(patch.object(timed.sys.stdin,"isatty",return_value=True))
+            stack.enter_context(patch.object(timed.sys.stdout,"isatty",return_value=True))
+            stack.enter_context(patch.object(timed.importlib.metadata,"version",return_value=trial.SDK_VERSION_REVIEWED))
+            stack.enter_context(patch.object(timed.automatic,"_bounded",nullcontext))
+            def guard(*,consumed=False):
+                if target.exists() and not consumed:raise trial.TrialHold("fixture consumed")
+            stack.enter_context(patch.object(timed,"_check_holds",side_effect=guard))
+            proof=("first","second");cleanup=exits.ExitReview(exits.CLEANUP_RESULT,"0.34")
+            stack.enter_context(patch.object(timed.near_operator,"_prior_proofs",return_value=(proof,cleanup)))
+            stack.enter_context(patch.object(timed.near_operator,"_check_prior_digests"))
+            stack.enter_context(patch.object(trial,"_measure",return_value=p.manifest))
+            stack.enter_context(patch.object(trial,"_snapshot",return_value=(p.reference,p.decimals,p.asset)))
+            clock=Clock();clock.t=100
+            stack.enter_context(patch.object(timed.time,"time",clock))
+            stack.enter_context(patch.object(timed.time,"monotonic",clock))
+            stack.enter_context(patch.object(timed.secrets,"token_hex",return_value=p.request_id))
+            stack.enter_context(patch.object(trial,"_wire",return_value=self.entry))
+            stack.enter_context(patch.object(timed,"_close_wire",return_value=self.close))
+            stack.enter_context(patch.object(timed.automatic,"observe_once",return_value="PROTECTED_BRACKET_OBSERVED"))
+            key=stack.enter_context(patch.object(trial,"load_local_agent",return_value=self.wallet))
+            post=stack.enter_context(patch.object(trial,"_post",side_effect=[self.response,self.close_response]))
+            def monitor(**kw):
+                clock.t+=60
+                return kw["close"]()
+            stack.enter_context(patch.object(timed,"monitor",side_effect=monitor))
+            stack.enter_context(patch.object(timed,"_verify_terminal",return_value=exits.ExitReview(timed.TIMED_RESULT,"0.33")))
+            answer=stack.enter_context(patch("builtins.input",return_value="NO"))
+            stack.enter_context(patch("builtins.print"))
+            with patch.object(timed.sys.stdin,"isatty",return_value=False):
+                self.assertEqual(timed.main(["--supervised-execute"]),2)
             self.assertEqual(timed.main(["--supervised-execute"]),2)
-            key.assert_not_called()
+            self.assertFalse(target.exists());post.assert_not_called();key.assert_not_called()
+            answer.return_value="TESTNET TIMED ROUNDTRIP SOL "+self.identity[:12]
+            self.assertEqual(timed.main(["--supervised-execute"]),0)
+            self.assertEqual(post.call_count,2);key.assert_called_once()
+            self.assertEqual(sdk.sign_l1_action.call_count,2)
+            self.assertTrue(all(c.args[-1] is False for c in sdk.sign_l1_action.call_args_list))
+            self.assertTrue((target/"observation.json").is_file())
+            self.assertEqual(timed.main(["--supervised-execute"]),2)
+            self.assertEqual(post.call_count,2);key.assert_called_once()
 
     def test_monitor_timed_automatic_close_exactly_once(self):
         clock=Clock();close=Mock(return_value=True)
