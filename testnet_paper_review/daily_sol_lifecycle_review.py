@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import stat
+import time
 
 from signal_utils import classify_signal
 from testnet_paper_review import read_only_original_daily_sol_signal as model
@@ -21,6 +22,7 @@ from testnet_paper_review import supervised_sol_testnet_trial as trial
 from testnet_paper_review import supervised_sol_autoexit_trial as automatic
 from testnet_paper_review import supervised_trial_ack_review as ack
 from testnet_paper_review import supervised_trial_exit_review as exits
+from testnet_paper_review import daily_sol_close_evidence_review as close
 
 SCOPE = "DAILY_SOL_VIRTUAL_TESTNET_LIFECYCLE_REVIEW_ONLY"
 MAX_BYTES = 65536
@@ -78,7 +80,7 @@ def decide(signal, *, observed_at, now, state, exposure):
     A flat observation with an active claim requires exact fill reconciliation.
     """
     bar = _validate_signal(signal, now=now, observed_at=observed_at)
-    if state in ("ENTRY_CLAIMED","EXIT_CLAIMED","HALTED"):
+    if state in ("ENTRY_CLAIMED","EXIT_CLAIMED","MODEL_WIRE_CLAIMED","MODEL_CLOSE_ACK_OBSERVED","HALTED"):
         action = "HOLD_UNCERTAIN_NO_RETRY"
     elif state == "IDLE" and exposure == "FLAT_VERIFIED":
         action = "NEW_LONG_REVIEW" if signal.is_new_daily_sol_buy else "STAY_FLAT"
@@ -189,6 +191,7 @@ class ReviewJournal:
     def _replay(self):
         """Derive state from the entire preserved history, not a mutable flag."""
         state=None; bar=None; attempt=None; response=None; exit_bar=None
+        exit_claim=None; intent=None; close_action=None; close_response=None
         for e in self._events:
             k,p=e["kind"],e["payload"]
             if k=="INITIALIZED" and state is None and p=={"scope":SCOPE}:
@@ -208,6 +211,7 @@ class ReviewJournal:
                 if _bar(plan.expires-trial.TTL)!=candidate or not (plan.expires-trial.TTL<=p["now"]<plan.expires):
                     raise LifecycleHold("HOLD: plan does not match claimed bar")
                 bar=candidate; response=None; exit_bar=None; state="ENTRY_CLAIMED"
+                exit_claim=None;intent=None;close_action=None;close_response=None
             elif k=="ENTRY_ACK_OBSERVED" and state=="ENTRY_CLAIMED":
                 if p["plan_sha256"]!=attempt["approval_sha256"]:
                     raise LifecycleHold("HOLD: entry ACK bound to different claim")
@@ -219,7 +223,36 @@ class ReviewJournal:
                 if (_validate_signal(signal,now=p["now"],observed_at=p["observed_at"])!=p["bar"]
                         or signal.last_signal!=0 or p["plan_sha256"]!=attempt["approval_sha256"] or p["bar"]<bar):
                     raise LifecycleHold("HOLD: exit review bound to wrong entry")
-                exit_bar=p["bar"];state="EXIT_CLAIMED"
+                exit_bar=p["bar"];exit_claim=p;state="EXIT_CLAIMED"
+            elif k=="MODEL_CLOSE_WIRE_REVIEW_CLAIMED" and state=="EXIT_CLAIMED":
+                plan=trial.TrialPlan(**attempt["plan"])
+                intent=close.CloseIntent(**p["intent"]);close_action=p["action"]
+                close.validate_close_wire(plan,intent,close_action)
+                if (intent.entry_sha256!=attempt["approval_sha256"] or intent.bar_utc!=exit_bar
+                        or not exit_claim["now"]*1000<=intent.nonce_ms
+                        or not 0<=intent.nonce_ms//1000-exit_claim["observed_at"]<=MAX_SIGNAL_AGE_S):
+                    raise LifecycleHold("HOLD: model wire not bound to fresh recorded exit")
+                state="MODEL_WIRE_CLAIMED"
+            elif k=="MODEL_CLOSE_ACK_REVIEW_OBSERVED" and state=="MODEL_WIRE_CLAIMED":
+                if p["intent_sha256"]!=trial._digest(asdict(intent)):
+                    raise LifecycleHold("HOLD: model ACK for different intent")
+                close_response=p["response"]
+                close.decode_close_ack(trial.TrialPlan(**attempt["plan"]),intent,close_response)
+                state="MODEL_CLOSE_ACK_OBSERVED"
+            elif (k=="PROTECTIVE_TERMINAL_CROSSCHECK_REVIEW" and state in ("WATCHING","EXIT_CLAIMED")
+                  or k=="MODEL_TERMINAL_CROSSCHECK_REVIEW" and state=="MODEL_CLOSE_ACK_OBSERVED"):
+                if p["plan_sha256"]!=attempt["approval_sha256"]:
+                    raise LifecycleHold("HOLD: terminal cross-check for wrong claim")
+                model_exit=k=="MODEL_TERMINAL_CROSSCHECK_REVIEW"
+                proof=self._verify_crosschecked(attempt,response,p["evidence"],p["now_ms"],
+                    intent=intent if model_exit else None,action=close_action if model_exit else None,
+                    close_response=close_response if model_exit else None)
+                terminal_bar=_bar(p["now_ms"]//1000)
+                if (asdict(proof)!=p["proof"] or p["bar"]!=terminal_bar
+                        or terminal_bar<max(bar,exit_bar or bar)):
+                    raise LifecycleHold("HOLD: inconsistent terminal cross-check")
+                bar=terminal_bar;attempt=None;response=None;exit_bar=None;state="IDLE"
+                exit_claim=None;intent=None;close_action=None;close_response=None
             elif k=="PROTECTIVE_EXIT_VERIFIED_REVIEW" and state in ("WATCHING","EXIT_CLAIMED"):
                 if p["plan_sha256"]!=attempt["approval_sha256"]:
                     raise LifecycleHold("HOLD: terminal proof belongs to different claim")
@@ -237,21 +270,24 @@ class ReviewJournal:
                 if datetime.fromisoformat(terminal_bar).date().isoformat()!=terminal_bar or terminal_bar<max(bar,exit_bar or bar):
                     raise LifecycleHold("HOLD: inconsistent terminal bar")
                 bar=terminal_bar;attempt=None;response=None;exit_bar=None;state="IDLE"
+                exit_claim=None;intent=None;close_action=None;close_response=None
             elif k=="HALT" and state not in (None,"HALTED") and set(p)=={"reason"}:
                 state="HALTED"
             else:
                 raise LifecycleHold("HOLD: invalid journal transition")
         if state is None: raise LifecycleHold("HOLD: missing initialization")
         self.state=state;self.last_bar=bar;self.attempt=attempt;self.response=response
+        self.exit_claim=exit_claim;self.close_intent=intent;self.close_action=close_action;self.close_response=close_response
 
     @staticmethod
-    def _check_terminal(proof,attempt):
-        if (type(proof) is not exits.ExitReview or proof.result not in automatic.EXIT_RESULTS
+    def _check_terminal(proof,attempt,*,model_exit=False):
+        allowed={close.MODEL_RESULT} if model_exit else automatic.EXIT_RESULTS
+        if (type(proof) is not exits.ExitReview or proof.result not in allowed
                 or proof.exit_quantity!=attempt["plan"]["quantity"]
                 or proof.positions!=0 or proof.open_orders!=0
                 or proof.may_trade is not False or proof.may_close is not False
                 or proof.status!="REVIEW_ONLY_HOLD"):
-            raise LifecycleHold("HOLD: only exact independently verified protective exit can retire claim")
+            raise LifecycleHold("HOLD: only exact independently verified exit can retire claim")
 
     def claim_entry_review(self, *, signal, observed_at, now, plan, action, flat_check):
         decision=decide(signal,observed_at=observed_at,now=now,state=self.state,
@@ -284,6 +320,80 @@ class ReviewJournal:
             raise LifecycleHold("HOLD: no model exit of exact protected long")
         self._append("MODEL_EXIT_REVIEW_CLAIMED",{"bar":decision.bar_utc,"plan_sha256":self.attempt["approval_sha256"],"signal":asdict(signal),"now":now,"observed_at":observed_at})
         return decision
+
+    def prepare_model_close_review(self, *, clock=time.time, observer=observe_owned,
+                                   quote=close.read_close_quote, budget=automatic._bounded):
+        """One inert, quote-bound model close wire claim; no send or retry."""
+        if self.state!="EXIT_CLAIMED" or self.exit_claim is None:
+            raise LifecycleHold("HOLD: no fresh model exit review")
+        original=self.exit_claim
+        start=int(clock())
+        signal=model.DailySolObservation(**original["signal"])
+        _validate_signal(signal,now=start,observed_at=original["observed_at"])
+        if observer(self.attempt,self.response)!="PROTECTED_BRACKET_OBSERVED":
+            raise LifecycleHold("HOLD: exact long no longer independently protected")
+        with budget(close.READ_BUDGET):
+            mid,decimals,asset=quote()
+        now_ms=int(clock()*1000)
+        if now_ms<max(start,original["now"])*1000:
+            raise LifecycleHold("HOLD: clock moved backwards")
+        bar=_validate_signal(signal,now=now_ms//1000,observed_at=original["observed_at"])
+        if signal.last_signal!=0 or bar!=original["bar"]:
+            raise LifecycleHold("HOLD: model exit no longer fresh")
+        plan=trial.TrialPlan(**self.attempt["plan"])
+        intent=close.build_close(plan,bar_utc=bar,reference=mid,decimals=decimals,
+                                 asset=asset,now_ms=now_ms)
+        action=close.close_wire(plan,intent)
+        self._append("MODEL_CLOSE_WIRE_REVIEW_CLAIMED",{"intent":asdict(intent),"action":action})
+        return intent,action
+
+    def record_model_close_ack_review(self,response):
+        if self.state!="MODEL_WIRE_CLAIMED":
+            raise LifecycleHold("HOLD: no pending model close wire claim")
+        plan=trial.TrialPlan(**self.attempt["plan"])
+        close.decode_close_ack(plan,self.close_intent,response)
+        self._append("MODEL_CLOSE_ACK_REVIEW_OBSERVED",{
+            "intent_sha256":trial._digest(asdict(self.close_intent)),"response":response})
+
+    @staticmethod
+    def _verify_crosschecked(attempt,response,evidence,now_ms,*,intent=None,action=None,close_response=None):
+        required={"children","fills","before","after","end_ms","timed_history","recent_history"}
+        if intent is not None:required.add("close_status")
+        if type(evidence) is not dict or set(evidence)!=required:
+            raise LifecycleHold("HOLD: incomplete terminal cross-check data")
+        _,start=exits._prepared(attempt);end=evidence["end_ms"]
+        if type(now_ms) is not int or type(end) is not int or not 0<=now_ms-end<=close.READ_BUDGET*1000:
+            raise LifecycleHold("HOLD: stale terminal cross-check")
+        fills=close.corroborate_history(start,end,evidence["timed_history"],evidence["recent_history"])
+        if evidence["fills"]!=fills:
+            raise LifecycleHold("HOLD: saved fills differ from corroborated history")
+        base={k:evidence[k] for k in ("children","fills","before","after","end_ms")}
+        if intent is None:
+            proof=exits.reconcile_daily_protective(attempt,response,**base)
+        else:
+            proof=close.reconcile_model_close(attempt,response,intent=intent,action=action,
+                close_response=close_response,close_status=evidence["close_status"],**base)
+        ReviewJournal._check_terminal(proof,attempt,model_exit=intent is not None)
+        return proof
+
+    def reconcile_terminal_live_review(self, *, clock=time.time, collect=close.collect_terminal):
+        """Default collector reads fixed Testnet /info; never signs or sends."""
+        if self.state not in ("WATCHING","EXIT_CLAIMED","MODEL_CLOSE_ACK_OBSERVED"):
+            raise LifecycleHold("HOLD: unknown claim/ACK, cannot retire")
+        model_exit=self.state=="MODEL_CLOSE_ACK_OBSERVED"
+        intent=self.close_intent if model_exit else None
+        action=self.close_action if model_exit else None
+        response=self.close_response if model_exit else None
+        supplied,evidence=collect(self.attempt,self.response,intent=intent,action=action,close_response=response)
+        now_ms=int(clock()*1000)
+        proof=self._verify_crosschecked(self.attempt,self.response,evidence,now_ms,
+            intent=intent,action=action,close_response=response)
+        if supplied!=proof:
+            raise LifecycleHold("HOLD: inconsistent collector result")
+        self._append("MODEL_TERMINAL_CROSSCHECK_REVIEW" if model_exit else "PROTECTIVE_TERMINAL_CROSSCHECK_REVIEW",
+            {"bar":_bar(now_ms//1000),"now_ms":now_ms,"plan_sha256":self.attempt["approval_sha256"],
+             "evidence":evidence,"proof":asdict(proof)})
+        return proof
 
     def reconcile_protective_exit_review(self, *, now, children, fills, before, after, end_ms):
         if self.state not in ("WATCHING","EXIT_CLAIMED"):
