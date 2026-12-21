@@ -113,13 +113,22 @@ class AutoExitTrialTests(unittest.TestCase):
             time.sleep(0.5)
 
     def test_held_entrypoint_never_reads_or_signs(self):
-        with patch.object(a.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
+        with patch.object(a,"REVIEW_HOLD",True),patch.object(a.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
                 patch.object(a.os,"getuid",return_value=1000),patch.object(a,"_prior_verified") as prior, \
                 patch.object(trial,"load_local_agent") as key, patch.object(trial,"_submit") as submit:
             self.assertEqual(a.main(["--supervised-execute"]),2)
             prior.assert_not_called();key.assert_not_called();submit.assert_not_called()
-        self.assertTrue(a.REVIEW_HOLD and trial.REVIEW_HOLD)
+        self.assertIs(a.REVIEW_HOLD,False)
+        self.assertTrue(trial.REVIEW_HOLD and trial.old_entry.ACTIVATION_HOLD and trial.old_rescue.ACTIVATION_HOLD and a.v2_launcher.REVIEW_HOLD)
         self.assertNotEqual(a.TRIAL_DIR,trial.TRIAL_DIR)
+
+    def test_released_entrypoint_still_requires_interactive_terminal(self):
+        with patch.object(a.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=1000)), \
+                patch.object(a.os,"getuid",return_value=1000),patch.object(a.sys.stdin,"isatty",return_value=False), \
+                patch.object(a,"_prior_verified") as prior,patch.object(trial,"load_local_agent") as key, \
+                patch.object(trial,"_submit") as submit:
+            self.assertEqual(a.main(["--supervised-execute"]),2)
+            prior.assert_not_called();key.assert_not_called();submit.assert_not_called()
 
     def test_original_journal_and_separate_claim_guards_are_read_only(self):
         with TemporaryDirectory() as tmp,ExitStack() as stack:
