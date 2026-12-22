@@ -1,0 +1,30 @@
+[Unit]
+Description=Daily SOL virtual Testnet assigned automatic sender
+After=network-online.target testnet-daily-execution-monitor.service
+Wants=network-online.target
+ConditionPathExists=/etc/crypto-yall/daily-execution-sender/approval
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/daily_execution_sender_release
+ExecStart=/opt/crypto-yall/daily_execution_sender_sdk/bin/python -I -B /opt/crypto-yall/daily_execution_sender_release/testnet_paper_review/deployment/daily_sol_sender_bootstrap.py sender
+LoadCredential=release.json:/etc/crypto-yall/daily-execution-sender/release.json
+LoadCredential=approval:/etc/crypto-yall/daily-execution-sender/approval
+LoadCredential=monitor-assignment.json:/etc/crypto-yall/daily-execution-monitor/assignment.json
+LoadCredential=testnet-agent-key:/etc/crypto-yall/daily-execution-sender/agent.key
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/crypto-yall-daily-execution/daily-sol-lifecycle-review /var/lib/crypto-yall-daily-execution/daily-sol-testnet-transport
+BindReadOnlyPaths=/var/lib/crypto-yall-daily-execution-monitor /var/lib/crypto-yall-daily-execution-signal
+InaccessiblePaths=-/etc/testnet-watchdog-heartbeat.url -/etc/testnet-watchdog-v2-heartbeat.url
+Environment=TZ=UTC
+UMask=0077
+TimeoutStartSec=100s
+Restart=no
