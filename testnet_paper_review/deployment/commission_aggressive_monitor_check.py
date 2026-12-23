@@ -28,27 +28,71 @@ def existing_sha(path):
     return hashlib.sha256(url.encode("ascii")).hexdigest()
 
 
+class AlertHold(ValueError):
+    """Only these constant, redacted diagnostic messages may be displayed."""
+
+
+class InputHold(AlertHold):
+    pass
+
+
+def canonical_url(value):
+    if type(value) is not str:
+        raise InputHold("No ping URL received")
+    url=value.strip()
+    if url.endswith("/"):
+        url=url[:-1]
+    if not url:
+        raise InputHold("No ping URL received")
+    if not PATTERN.fullmatch(url):
+        raise InputHold("Copy the check's Ping URL (https://hc-ping.com/ plus UUID), not the dashboard page")
+    return url
+
+
 def validate_url(url,forbidden):
-    if (type(url) is not str or not PATTERN.fullmatch(url)
-            or len(forbidden)!=3 or len(set(forbidden))!=3
+    if (len(forbidden)!=3 or len(set(forbidden))!=3
             or any(not re.fullmatch(r"[a-f0-9]{64}",v) for v in forbidden)):
-        raise ValueError("invalid distinct check URL")
+        raise AlertHold("Existing check identities cannot be verified")
+    url=canonical_url(url)
     if hashlib.sha256(url.encode("ascii")).hexdigest() in forbidden:
-        raise ValueError("existing alert cannot be reused")
+        raise InputHold("That is an existing Daily, V2, or legacy check. Copy the NEW Aggressive check's Ping URL")
     return url.removeprefix("https://hc-ping.com")
+
+
+def read_new_url(forbidden,*,read=None):
+    """Allow correction of clipboard/input mistakes BEFORE any request."""
+    reader=read or getpass.getpass
+    for _ in range(3):
+        try:
+            url=canonical_url(reader("Paste NEW Aggressive Healthchecks ping URL (hidden): "))
+            return url,validate_url(url,forbidden)
+        except InputHold as exc:
+            print("INPUT HOLD: "+str(exc),flush=True)
+        except (EOFError,KeyboardInterrupt):
+            raise AlertHold("Hidden terminal input canceled") from None
+    raise AlertHold("Three invalid URL inputs; new check not installed")
 
 
 def ping(path,*,failed,connection_factory=None):
     if not re.fullmatch(r"/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",path) or type(failed) is not bool:
-        raise ValueError("invalid check path")
-    conn=(connection_factory() if connection_factory else
-          http.client.HTTPSConnection("hc-ping.com",443,timeout=10,context=ssl.create_default_context()))
+        raise AlertHold("Invalid check path")
     try:
-        conn.request("POST",path+("/fail" if failed else ""),
-                     body=b"Aggressive virtual Testnet monitor commissioning test",
-                     headers={"Content-Type":"text/plain","Connection":"close"})
-        if conn.getresponse().status!=200:raise ValueError("external check test failed")
-    finally:conn.close()
+        conn=(connection_factory() if connection_factory else
+              http.client.HTTPSConnection("hc-ping.com",443,timeout=10,context=ssl.create_default_context()))
+        try:
+            conn.request("POST",path+("/fail" if failed else ""),
+                         body=b"Aggressive virtual Testnet monitor commissioning test",
+                         headers={"Content-Type":"text/plain","Connection":"close"})
+            status=conn.getresponse().status
+            if status==404:raise AlertHold("Healthchecks returned 404: check that the NEW check's Ping URL is correct and active")
+            if status in (401,403):raise AlertHold("Healthchecks refused the Ping URL; verify the new check")
+            if status==429:raise AlertHold("Healthchecks rate limited the test; wait before a fresh commissioning attempt")
+            if status!=200:raise AlertHold("Healthchecks did not accept the test heartbeat")
+        finally:conn.close()
+    except AlertHold:raise
+    except Exception:
+        # Never display raw exceptions, request paths, URLs or response bodies.
+        raise AlertHold("Healthchecks HTTPS request failed; verify connectivity") from None
 
 
 def main():
@@ -62,8 +106,7 @@ def main():
         raise ValueError("unsafe temporary check directory")
     forbidden=tuple(existing_sha(p) for p in EXISTING)
     print("Use the NEW Aggressive check: 1 minute period, 1 minute grace, Telegram/email ON.",flush=True)
-    url=getpass.getpass("Paste NEW Aggressive Healthchecks ping URL (hidden): ").strip()
-    path=validate_url(url,forbidden)
+    url,path=read_new_url(forbidden)
     ping(path,failed=False);print("TEST SUCCESS SENT",flush=True)
     ping(path,failed=True);print("TEST FAILURE SENT",flush=True)
     input("When the red failure notification arrives, press Enter to send recovery: ")
@@ -87,4 +130,5 @@ def main():
 
 if __name__=="__main__":
     try:main()
-    except Exception:raise SystemExit("HOLD: Aggressive alert commissioning incomplete; no trade")
+    except AlertHold as exc:raise SystemExit("HOLD: "+str(exc)+"; no trade") from None
+    except (Exception,KeyboardInterrupt):raise SystemExit("HOLD: Aggressive alert commissioning incomplete; no trade") from None

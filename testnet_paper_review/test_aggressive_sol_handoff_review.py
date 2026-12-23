@@ -86,4 +86,19 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(conn.request.call_args.args,("POST",path+"/fail"))
         conn.close.assert_called_once()
 
+    def test_hidden_input_corrects_wrong_url_and_redacts_http_failure(self):
+        old="https://hc-ping.com/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        new="https://hc-ping.com/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        forbidden=(hashlib.sha256(old.encode()).hexdigest(),"b"*64,"c"*64)
+        reader=Mock(side_effect=["https://healthchecks.io/checks/",old,new+"/"])
+        url,path=check.read_new_url(forbidden,read=reader)
+        self.assertEqual(url,new)
+        self.assertEqual(path,new.removeprefix("https://hc-ping.com"))
+        self.assertEqual(reader.call_count,3)
+        conn=Mock();conn.getresponse.return_value.status=404
+        with self.assertRaisesRegex(check.AlertHold,"404") as error:
+            check.ping(path,failed=False,connection_factory=lambda:conn)
+        self.assertNotIn(path,str(error.exception))
+        conn.close.assert_called_once()
+
 if __name__=="__main__":unittest.main()
