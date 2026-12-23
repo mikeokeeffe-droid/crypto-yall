@@ -1,0 +1,11 @@
+[Unit]
+Description=Aggressive SOL virtual Testnet independent monitor cadence
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=testnet-aggressive-execution-monitor.service
+
+[Install]
+WantedBy=timers.target
