@@ -63,7 +63,7 @@ assert md.version("hyperliquid-python-sdk")=="0.24.0"
 print("SDK:",md.version("hyperliquid-python-sdk"),flush=True)
 names=["test_aggressive_sol_execution_review","test_aggressive_sol_monitor_release","test_aggressive_sol_handoff_review"]
 r=unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromNames(["testnet_paper_review."+n for n in names]))
-assert r.wasSuccessful() and not r.skipped and r.testsRun==27
+assert r.wasSuccessful() and not r.skipped and r.testsRun==28
 '
 handoff() {
   sudo systemd-run --wait --pipe --collect --quiet "${sandbox[@]}" -p PrivateNetwork=yes -p RuntimeMaxSec=45s \
