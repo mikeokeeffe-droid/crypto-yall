@@ -251,6 +251,21 @@ class AggressiveTests(unittest.TestCase):
             self.cycle(snapshot=snapshot,read_model=lambda:(self.sig,old))
         self.assertEqual(self.current(),"IDLE");self.post.assert_not_called()
 
+    def test_actual_sdk_bracket_and_30m_close_wire_if_available(self):
+        import importlib.metadata
+        try:version=importlib.metadata.version("hyperliquid-python-sdk")
+        except importlib.metadata.PackageNotFoundError:self.skipTest("local SDK absent; dedicated host test required")
+        self.assertEqual(version,trial.SDK_VERSION_REVIEWED)
+        self.assertEqual(trial._wire(self.f.p),wire(self.f.p))
+        from hyperliquid.utils.signing import order_request_to_order_wire,order_wires_to_order_action
+        from hyperliquid.utils.types import Cloid
+        i=close.build_close(self.f.p,bar_close_ms=model.completed_bar_ms(self.now+1800),
+                            reference="58.123",decimals=2,asset=0,now_ms=(self.now+1800)*1000)
+        row={"coin":"SOL","is_buy":False,"sz":float(i.quantity),"limit_px":float(i.limit_floor),
+             "reduce_only":True,"order_type":{"limit":{"tif":"Ioc"}},"cloid":Cloid.from_str(i.cloid)}
+        expected=order_wires_to_order_action([order_request_to_order_wire(row,i.asset)],grouping="na")
+        self.assertEqual(expected,close.close_wire(self.f.p,i))
+
     def test_all_operational_entry_points_held(self):
         with patch.object(signed,"load_service_agent") as key,patch.object(signed,"TransportLedger") as ledger:
             with self.assertRaises(signed.TransportHold):signed.send_claimed_testnet(None,None,None)
