@@ -235,6 +235,48 @@ def corroborate_history(start,end,timed,recent):
     return list(a.values())
 
 
+def _historical_protective_child(source, ack_oid, result, start, end):
+    """Recognize the exact filled trigger's observed post-trigger shape.
+
+    The Testnet 2026-12-23 stop kept its original client/exchange identity,
+    reduce-only side/type/quantity, but returned isTrigger=False,
+    triggerPx=0, triggerCondition=Triggered, tif=Gtc and a rewritten limit.
+    This alternate representation applies ONLY to fully filled terminal
+    grouped market triggers; all live/canceled child checks stay unchanged.
+    The existing fill chain must still satisfy the ORIGINAL approved floor.
+    """
+    if type(result) is not dict or result.get("status")!="order":
+        return exits._child(source,ack_oid,result,start,end)
+    e=result["order"];o=e["order"]
+    if o.get("isTrigger") is not False:
+        return exits._child(source,ack_oid,result,start,end)
+    t=source["order_type"]["trigger"]
+    oid=ack._oid(o["oid"])
+    placed=exits._time(o["timestamp"],start,end)
+    exits._time(e["statusTimestamp"],placed,end)
+    if (e["status"]!="filled" or (ack_oid is not None and ack_oid!=oid)
+            or o["cloid"]!=source["cloid"] or t["isMarket"] is not True
+            or o["coin"]!="SOL" or o["side"]!="A" or o["reduceOnly"] is not True
+            or o["orderType"]!=("Stop Market" if t["tpsl"]=="sl" else "Take Profit Market")
+            or o["triggerCondition"]!="Triggered" or o["tif"]!="Gtc"
+            or o["isPositionTpsl"] is not False or o["children"]!=[]
+            or ack._decimal(o["origSz"])!=ack._decimal(source["sz"])
+            or ack._decimal(o["sz"])!=0 or ack._decimal(o["triggerPx"])!=0
+            or not 0<ack._decimal(o["limitPx"])<=ack._decimal(source["limit_px"])):
+        raise exits.ExitHold("HOLD: rewritten filled trigger identity or terminal shape differs")
+    return oid,"filled",placed
+
+
+def reconcile_protective(attempt,response,children,fills,before,after,*,end_ms):
+    """Aggressive-only terminal proof, retaining the original fill constraints."""
+    proof=exits._reconcile_window(attempt,response,children,fills,before,after,
+                end_ms=end_ms,cleanup_only=False,window_ms=MAX_WINDOW_MS,
+                child_validator=_historical_protective_child)
+    if proof.result not in automatic.EXIT_RESULTS:
+        raise exits.ExitHold("HOLD: Aggressive protective exit not independently established")
+    return proof
+
+
 def collect_terminal(attempt,response,*,intent=None,action=None,close_response=None,
                       fetch_account=fetch_public_info,fetch_status=ack.fetch_order_status,
                       history=fetch_history,clock=time.time,mono=time.monotonic,budget=automatic._bounded):
@@ -265,7 +307,7 @@ def collect_terminal(attempt,response,*,intent=None,action=None,close_response=N
         raise CloseHold("HOLD: stale terminal read")
     evidence={"children":children,"fills":fills,"before":before,"after":after,"end_ms":end}
     if intent is None:
-        proof=exits.reconcile_daily_protective(attempt,response,**evidence)
+        proof=reconcile_protective(attempt,response,**evidence)
     else:
         evidence["close_status"]=close_status
         proof=reconcile_model_close(attempt,response,intent=intent,action=action,

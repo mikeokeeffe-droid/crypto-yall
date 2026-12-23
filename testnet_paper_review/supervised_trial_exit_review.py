@@ -185,7 +185,7 @@ def reconcile_daily_protective(attempt,response,children,fills,before,after,*,en
     return result
 
 
-def _reconcile_window(attempt, response, children, fills, before, after, *, end_ms, cleanup_only,window_ms):
+def _reconcile_window(attempt, response, children, fills, before, after, *, end_ms, cleanup_only,window_ms,child_validator=_child):
     """Only prove closure by an exact child OID, never infer from price/trigger."""
     try:
         bundle, start = _prepared(attempt)
@@ -196,7 +196,7 @@ def _reconcile_window(attempt, response, children, fills, before, after, *, end_
         _flat(before); _flat(after)
         if type(children) not in (tuple, list) or len(children) != 2:
             raise ExitHold("HOLD: both historical child records required")
-        records = tuple(_child(s, aid, c, start, end_ms) for s, aid, c in
+        records = tuple(child_validator(s, aid, c, start, end_ms) for s, aid, c in
                         zip(bundle.orders[1:], ack.child_ack_oids, children, strict=True))
         if len({ack.entry_oid, records[0][0], records[1][0]}) != 3:
             raise ExitHold("HOLD: duplicate exchange IDs")

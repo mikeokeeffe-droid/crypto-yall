@@ -328,7 +328,7 @@ class ReviewJournal:
             raise LifecycleHold("HOLD: saved fills differ from corroborated history")
         base={k:evidence[k] for k in ("children","fills","before","after","end_ms")}
         if intent is None:
-            proof=exits.reconcile_daily_protective(attempt,response,**base)
+            proof=close.reconcile_protective(attempt,response,**base)
         else:
             proof=close.reconcile_model_close(attempt,response,intent=intent,action=action,
                 close_response=close_response,close_status=evidence["close_status"],**base)
