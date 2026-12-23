@@ -1,0 +1,30 @@
+[Unit]
+Description=Aggressive SOL virtual Testnet assigned automatic sender
+After=network-online.target testnet-aggressive-execution-monitor.service
+Wants=network-online.target
+ConditionPathExists=/etc/crypto-yall/aggressive-execution-sender/approval
+
+[Service]
+Type=oneshot
+User=testadmin
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/aggressive_execution_sender_release
+ExecStart=/opt/crypto-yall/daily_execution_sender_sdk/bin/python -I -B /opt/crypto-yall/aggressive_execution_sender_release/testnet_paper_review/deployment/aggressive_sol_sender_bootstrap.py sender
+LoadCredential=release.json:/etc/crypto-yall/aggressive-execution-sender/release.json
+LoadCredential=approval:/etc/crypto-yall/aggressive-execution-sender/approval
+LoadCredential=monitor-assignment.json:/etc/crypto-yall/aggressive-execution-monitor/assignment.json
+LoadCredential=testnet-agent-key:/etc/crypto-yall/aggressive-execution-sender/agent.key
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/crypto-yall-aggressive-execution/aggressive-sol-lifecycle-review /var/lib/crypto-yall-aggressive-execution/aggressive-sol-testnet-transport
+BindReadOnlyPaths=/var/lib/crypto-yall-aggressive-execution-monitor /var/lib/crypto-yall-aggressive-execution-signal
+InaccessiblePaths=/var/lib/crypto-yall-daily-execution /var/lib/crypto-yall-daily-execution-monitor /etc/crypto-yall/daily-execution-sender -/etc/testnet-watchdog-heartbeat.url -/etc/testnet-watchdog-v2-heartbeat.url
+Environment=TZ=UTC
+UMask=0077
+TimeoutStartSec=100s
+Restart=no

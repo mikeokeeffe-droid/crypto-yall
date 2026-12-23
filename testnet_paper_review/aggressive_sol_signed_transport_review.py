@@ -92,7 +92,10 @@ class TransportLedger:
     A future root release must bind the directory and database identity;
     this is not protection against a privileged rollback.
     """
-    def __init__(self,path,*,initialize=False):
+    def __init__(self,path,*,initialize=False,nonce_floor=0):
+        if type(nonce_floor) is not int or nonce_floor<0:
+            raise TransportHold("HOLD: invalid prior signer nonce floor")
+        self.nonce_floor=nonce_floor
         self.root=Path(path)
         if self.root.name!=STATE_NAME or type(initialize) is not bool:
             raise TransportHold("HOLD: wrong new transport state")
@@ -129,7 +132,7 @@ class TransportLedger:
     def claim(self,c):
         if (type(c) is not WireClaim or c.kind not in ("ENTRY","MODEL_CLOSE")
                 or any(type(v) is not str or SHA.fullmatch(v) is None for v in (c.identity,c.journal_head,c.wire_sha256))
-                or type(c.nonce_ms) is not int or type(c.expires_ms) is not int
+                or type(c.nonce_ms) is not int or c.nonce_ms<=self.nonce_floor or type(c.expires_ms) is not int
                 or not 0<c.expires_ms-c.nonce_ms<=MAX_CLOCK_DRIFT_MS):
             raise TransportHold("HOLD: invalid exact send claim")
         self.db.execute("BEGIN IMMEDIATE")

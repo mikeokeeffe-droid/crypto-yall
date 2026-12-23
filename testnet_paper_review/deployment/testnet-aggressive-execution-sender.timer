@@ -1,0 +1,11 @@
+[Unit]
+Description=Aggressive SOL virtual Testnet terminal reconciliation
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=testnet-aggressive-execution-sender.service
+
+[Install]
+WantedBy=timers.target
