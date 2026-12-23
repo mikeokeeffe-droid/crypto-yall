@@ -1,0 +1,30 @@
+[Unit]
+Description=Aggressive SOL virtual Testnet keyless model
+After=network-online.target
+Wants=network-online.target
+OnSuccess=testnet-aggressive-execution-sender.service
+
+[Service]
+Type=oneshot
+User=crypto-yall-model
+Group=testadmin
+WorkingDirectory=/opt/crypto-yall/aggressive_execution_sender_release
+ExecStart=/opt/crypto-yall/daily_signal_venv/bin/python -I -B /opt/crypto-yall/aggressive_execution_sender_release/testnet_paper_review/deployment/aggressive_sol_sender_bootstrap.py model
+LoadCredential=release.json:/etc/crypto-yall/aggressive-execution-sender/release.json
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/crypto-yall-aggressive-execution-signal
+InaccessiblePaths=/var/lib/crypto-yall-aggressive-execution /var/lib/crypto-yall-aggressive-execution-monitor /var/lib/crypto-yall-daily-execution /var/lib/crypto-yall-daily-execution-monitor /etc/crypto-yall/daily-execution-sender /etc/crypto-yall/aggressive-execution-sender
+CacheDirectory=crypto-yall-aggressive-model
+CacheDirectoryMode=0700
+Environment=HOME=/var/cache/crypto-yall-aggressive-model
+Environment=XDG_CACHE_HOME=/var/cache/crypto-yall-aggressive-model
+Environment=TZ=UTC
+UMask=0027
+TimeoutStartSec=125s
+Restart=no
