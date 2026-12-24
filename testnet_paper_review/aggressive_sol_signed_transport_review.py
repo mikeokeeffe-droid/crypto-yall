@@ -74,12 +74,15 @@ def read_monitor_gate(journal,*,now,assignment,path=monitor.MONITOR):
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         rows=db.execute("SELECT pending,incident,outcome,last_good,head,journal_state,transition_since,observed FROM current WHERE id=1").fetchall()
-        faults=db.execute("SELECT count(*) FROM faults").fetchone()
+        from testnet_paper_review import aggressive_sol_recovery_review as recovery
+        try:recovered_at=recovery.verify_fault_history(db,journal,assignment.get("recovery_sha256"))
+        except Exception as exc:raise TransportHold("HOLD: monitor history unavailable or latched") from exc
         db.execute("COMMIT")
     finally:db.close()
-    if len(rows)!=1 or faults!=(0,):raise TransportHold("HOLD: monitor history unavailable or latched")
+    if len(rows)!=1:raise TransportHold("HOLD: monitor history unavailable or latched")
     pending,incident,outcome,good,head,state,since,observed=rows[0]
     if (pending!=0 or incident is not None or outcome!=expected or type(good) is not int
+            or recovered_at is not None and not recovered_at<=good<=now
             or good!=observed or not 0<=now-good<=monitor.MAX_ADMISSION_AGE_S
             or head!=monitor._head(journal) or state!=journal.state or since is not None):
         raise TransportHold("HOLD: monitor receipt missing, stale or mismatched")

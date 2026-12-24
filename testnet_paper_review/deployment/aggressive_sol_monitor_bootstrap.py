@@ -101,7 +101,9 @@ def credential(name):
 def validate_assignment(a,url,*,manifest,identities):
     required={"scope","monitor_only","manifest_sha256","release_commit","journal_identity",
               "monitor_identity","database_identity","legacy_sha256","v2_sha256","daily_sha256","check_sha256","handoff_sha256"}
-    if (type(a) is not dict or set(a)!=required or a["scope"]!=SCOPE or a["monitor_only"] is not True
+    if (type(a) is not dict or set(a) not in (required,required|{"recovery_sha256"})
+            or "recovery_sha256" in a and (type(a["recovery_sha256"]) is not str or not HEX.fullmatch(a["recovery_sha256"]))
+            or a["scope"]!=SCOPE or a["monitor_only"] is not True
             or not isinstance(a["release_commit"],str) or not re.fullmatch(r"[a-f0-9]{40}",a["release_commit"])
             or any(not isinstance(a[k],str) or not HEX.fullmatch(a[k])
                    for k in ("manifest_sha256","legacy_sha256","v2_sha256","daily_sha256","check_sha256","handoff_sha256"))

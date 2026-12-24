@@ -65,6 +65,9 @@ class ReleaseTests(unittest.TestCase):
         a={"scope":b.SCOPE,"monitor_only":True,"manifest_sha256":"a"*64,"release_commit":"d"*40,
            "legacy_sha256":"b"*64,"v2_sha256":"c"*64,"daily_sha256":"e"*64,"handoff_sha256":"f"*64,"check_sha256":hashlib.sha256(url.encode()).hexdigest(),**ids}
         b.validate_assignment(a,url,manifest="a"*64,identities=ids)
+        b.validate_assignment(a|{"recovery_sha256":"9"*64},url,manifest="a"*64,identities=ids)
+        with self.assertRaises(ValueError):
+            b.validate_assignment(a|{"recovery_sha256":"unapproved"},url,manifest="a"*64,identities=ids)
         for changes in ({"monitor_only":False},{"legacy_sha256":a["check_sha256"]},{"daily_sha256":a["check_sha256"]},
                         {"journal_identity":[1,9]},{"manifest_sha256":"f"*64},{"release_commit":"wrong"}):
             with self.assertRaises(ValueError):
