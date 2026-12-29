@@ -14,6 +14,7 @@ from testnet_paper_review import aggressive_sol_close_evidence_review as close
 from testnet_paper_review import aggressive_sol_monitor_service_review as monitor
 from testnet_paper_review import aggressive_sol_signed_transport_review as signed
 from testnet_paper_review import aggressive_sol_sender_service_review as sender
+from testnet_paper_review import aggressive_sol_risk_review as risk
 from testnet_paper_review import daily_sol_lifecycle_review as daily
 from testnet_paper_review import daily_sol_monitor_service_review as daily_monitor
 from testnet_paper_review import daily_sol_signed_transport_review as daily_signed
@@ -58,10 +59,18 @@ class AggressiveTests(unittest.TestCase):
         return monitor.MonitorReceipt("FLAT_VERIFIED" if j.state=="IDLE" else "PROTECTED_BRACKET_OBSERVED",
                    None,self.now,monitor._head(j),j.state)
 
+    def simulated_risk_day(self,*,clock):
+        end=int(clock()*1000);start=risk.utc_start(end)
+        with lifecycle.ReviewJournal(self.path) as j:
+            rows=[copy.deepcopy(f) for e in j._events if e["kind"] in risk.TERMINAL
+                  for f in e["payload"]["evidence"]["fills"] if f["time"]>=start]
+        return risk.DayEvidence(start,end,rows,copy.deepcopy(rows),[])
+
     def cycle(self,**kwargs):
         args=dict(read_model=self.read,manifest="a"*64,gate=self.gate,dispatch=self.dispatch,
                   snapshot=self.snapshot,wire=wire,observer=self.obs,quote=lambda:("58.123",2,0),
-                  clock=lambda:self.now,budget=nullcontext,request_id=lambda:"b"*32)
+                  clock=lambda:self.now,budget=nullcontext,request_id=lambda:"b"*32,
+                  risk_reader=self.simulated_risk_day)
         return sender._coordinate(self.path,self.ledger,**(args|kwargs))
 
     def current(self):
@@ -156,6 +165,7 @@ class AggressiveTests(unittest.TestCase):
         self.cycle();self.now+=120
         self.obs.return_value="FLAT_RECONCILE"
         e=self.f.fixtures();e.pop("now")
+        for f in e["fills"]:f.update(fee="0.01",feeToken="USDC")
         def collect(a,r,**kw):
             proof=exits.reconcile_daily_protective(a,r,**e)
             return proof,e|{"timed_history":e["fills"],"recent_history":e["fills"]}
@@ -180,7 +190,9 @@ class AggressiveTests(unittest.TestCase):
         intent=close.build_close(plan,bar_close_ms=self.sig.bar_close_ms,reference="58.123",decimals=2,asset=0,now_ms=self.now*1000)
         self.post.return_value={"status":"ok","response":{"type":"order","data":{"statuses":[
             {"filled":{"oid":104,"avgPx":"58.1","totalSz":plan.quantity,"cloid":intent.cloid}}]}}}
-        self.assertEqual(self.cycle().outcome,"CLOSE_ACK_OBSERVED_AWAIT_TERMINAL_PROOF")
+        rr=Mock(side_effect=RuntimeError)
+        self.assertEqual(self.cycle(risk_reader=rr).outcome,"CLOSE_ACK_OBSERVED_AWAIT_TERMINAL_PROOF")
+        rr.assert_not_called()
         order=self.post.call_args.args[0]["action"]["orders"][0]
         self.assertIs(order["r"],True);self.assertIs(order["b"],False)
         self.assertEqual(order["t"],{"limit":{"tif":"Ioc"}})

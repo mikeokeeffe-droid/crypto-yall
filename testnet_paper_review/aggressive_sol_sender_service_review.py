@@ -15,6 +15,7 @@ from testnet_paper_review import aggressive_sol_lifecycle_review as lifecycle
 from testnet_paper_review import aggressive_sol_close_evidence_review as close
 from testnet_paper_review import aggressive_sol_monitor_service_review as monitor
 from testnet_paper_review import aggressive_sol_signal_review as model
+from testnet_paper_review import aggressive_sol_risk_review as risk
 from testnet_paper_review import aggressive_sol_signed_transport_review as signed
 from testnet_paper_review import supervised_sol_testnet_trial as trial
 from testnet_paper_review import supervised_sol_autoexit_trial as automatic
@@ -85,7 +86,8 @@ def _coordinate(path,ledger,*,read_model,manifest,gate,dispatch,
                 snapshot=trial._snapshot,wire=trial._wire,
                 observer=lifecycle.observe_owned,quote=close.read_close_quote,
                 collect=close.collect_terminal,clock=time.time,
-                budget=automatic._bounded,request_id=lambda:secrets.token_hex(16)):
+                budget=automatic._bounded,request_id=lambda:secrets.token_hex(16),
+                risk_reader=risk.read_day):
     """Run one decision; no sleeps, retries or manual-order fallback.
 
     Only narrow, final claim/send transactions lock the lifecycle journal;
@@ -118,6 +120,12 @@ def _coordinate(path,ledger,*,read_model,manifest,gate,dispatch,
     if state=="IDLE":
         if not model.is_new_buy(signal) or last_bar is not None and signal.bar_close_ms<=last_bar:
             return Result("STAY_FLAT_NO_NEW_BUY",state)
+        # Read both public fill views and funding while unlocked. A missing
+        # response or discrepancy blocks new orders before any key access.
+        try:
+            day=risk_reader(clock=clock)
+        except risk.RiskHold:
+            return Result("HOLD_RISK_EVIDENCE_UNAVAILABLE",state)
         with budget(automatic.TERMINAL_BUDGET):
             mid,decimals,asset=snapshot()
         plan=trial.build_plan(mid=mid,decimals=decimals,asset=asset,
@@ -126,9 +134,21 @@ def _coordinate(path,ledger,*,read_model,manifest,gate,dispatch,
         started=clock()
         with budget(automatic.TERMINAL_BUDGET):
             second=snapshot()
+        # Re-read the same completed candle after bounded public reads.
+        # A newer or changed model decision must not authorize this cycle.
+        latest,latest_observed=read_model()
+        if latest!=signal:
+            return Result("HOLD_MODEL_CHANGED_DURING_RISK_CHECK",state)
+        observed=latest_observed
         with lifecycle.ReviewJournal(path) as j:
             require_same(j,head,state)
             r=receipt(j,gate,clock,"FLAT_VERIFIED")
+            try:
+                check=risk.assess(j,day,now_ms=int(clock()*1000))
+            except risk.RiskHold:
+                return Result("HOLD_RISK_EVIDENCE_UNAVAILABLE",state)
+            if check.outcome!="ENTRY_RISK_CHECK_PASSED":
+                return Result(check.outcome,state)
             # Full preflight already checked account-wide flatness, funding,
             # isolated 1x and exact metadata. Bind its freshness and drift
             # immediately before persisting a claim.
@@ -141,6 +161,10 @@ def _coordinate(path,ledger,*,read_model,manifest,gate,dispatch,
             j.claim_entry_review(signal=signal,observed_at=observed,now=int(clock()),
                                   plan=plan,action=order_action,flat_check=fresh_flat)
             try:
+                # Revalidate the exact same day and risk receipt immediately
+                # before dispatch. No rollover or stale evidence can sign.
+                if risk.assess(j,day,now_ms=int(clock()*1000),pending=True).outcome!="ENTRY_RISK_CHECK_PASSED":
+                    raise SchedulerHold("HOLD: risk changed after entry claim")
                 dispatch(j,ledger,r)
                 if j.state!="WATCHING":raise SchedulerHold("HOLD: exact entry ACK missing")
             except Exception:
